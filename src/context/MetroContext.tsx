@@ -17,7 +17,9 @@ import {
 import { computeOptimizationStrategies } from '../engine/optimizationEngine';
 import { evaluateAllFailurePredictions } from '../engine/predictiveEngine';
 import {
+  DEMAND_PERIOD_CONFIG,
   SimulationState,
+  advanceSimulationByInterval,
   applyStrategyEffectsToState,
   stepSimulation,
 } from '../engine/simulationEngine';
@@ -44,6 +46,7 @@ import {
 import {
   AiOperationalBriefing,
   AlertNotification,
+  DemandPeriod,
   DisruptionCascadeResult,
   DisruptionEvent,
   FailurePrediction,
@@ -71,12 +74,20 @@ interface MetroContextValue {
 
   // Simulation runtime
   isRunning: boolean;
+  hasStarted: boolean;
   setIsRunning: (v: boolean) => void;
   simSpeed: 1 | 2 | 5;
   setSimSpeed: (s: 1 | 2 | 5) => void;
   stepOnce: () => void;
+  advanceByInterval: (minutes: number) => void;
   resetSimulation: () => void;
   setDemandMultiplier: (val: number) => void;
+  demandPeriod: DemandPeriod;
+  setDemandPeriod: (period: DemandPeriod) => void;
+  transferIntensity: number;
+  setTransferIntensity: (val: number) => void;
+  scenarioSeed: number;
+  setScenarioSeed: (seed: number) => void;
 
   // Network state
   lines: MetroLine[];
@@ -97,6 +108,7 @@ interface MetroContextValue {
   // Disruption simulation & cascade
   injectDisruption: (input: DisruptionInput) => void;
   resolveDisruption: (id: string) => void;
+  toggleConnectionAvailability: (connId: string) => void;
   cascadeResult: DisruptionCascadeResult | null;
   runCascadeAnalysis: (input: DisruptionInput) => DisruptionCascadeResult;
 
@@ -152,7 +164,11 @@ function buildInitialSimulationState(scenario: SimulationScenario): SimulationSt
     infrastructure: { ...s.infrastructure },
     currentWaitingPassengers: Math.round(s.currentWaitingPassengers * scenario.demandMultiplier),
   }));
-  const connections = INITIAL_CONNECTIONS.map((c) => ({ ...c }));
+  const inactiveSet = new Set(scenario.inactiveConnectionIds ?? []);
+  const connections = INITIAL_CONNECTIONS.map((c) => ({
+    ...c,
+    operationalState: inactiveSet.has(c.id) ? ('inactive' as const) : ('active' as const),
+  }));
   const trains = createInitialTrains(lines);
 
   const disruptions: DisruptionEvent[] = scenario.seededDisruption
@@ -171,6 +187,10 @@ function buildInitialSimulationState(scenario: SimulationScenario): SimulationSt
     simTimeMin: Math.round(scenario.startHour * 60),
     tickCount: 0,
     demandMultiplier: scenario.demandMultiplier,
+    demandPeriod: scenario.demandPeriod ?? 'morning_peak',
+    transferIntensity: scenario.transferIntensity ?? 1.0,
+    seed: scenario.seed ?? 202604,
+    totalPassengersTransported: 0,
     lines,
     stations,
     connections,
@@ -247,12 +267,18 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [history, setHistory] = useState<SimulationHistoryPoint[]>(initialBoot.initialHistory);
   const [readAlertIds, setReadAlertIds] = useState<Set<string>>(() => new Set());
 
-  const [isRunning, setIsRunning] = useState<boolean>(false);
+  const [isRunning, setIsRunningState] = useState<boolean>(false);
+  const [hasStarted, setHasStarted] = useState<boolean>(false);
   const [simSpeed, setSimSpeed] = useState<1 | 2 | 5>(1);
   const [selectedAsset, setSelectedAsset] = useState<{
     type: 'station' | 'connection' | 'train';
     id: string;
   } | null>({ type: 'station', id: 'ST-MX' });
+
+  const setIsRunning = useCallback((v: boolean) => {
+    setIsRunningState(v);
+    if (v) setHasStarted(true);
+  }, []);
 
   const [cascadeResult, setCascadeResult] = useState<DisruptionCascadeResult | null>(() =>
     simulateDisruptionCascade(
@@ -328,6 +354,7 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const stepOnce = useCallback(() => {
+    setHasStarted(true);
     const result = stepSimulation(simStateRef.current, 0.5);
     setSimState(result.nextState);
     setMetrics(result.metrics);
@@ -351,6 +378,19 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, [mergeAlerts]);
 
+  const advanceByInterval = useCallback(
+    (minutes: number) => {
+      setHasStarted(true);
+      const result = advanceSimulationByInterval(simStateRef.current, minutes, 0.5);
+      setSimState(result.nextState);
+      setMetrics(result.metrics);
+      setPredictions(result.predictions);
+      mergeAlerts(result.alerts);
+      setHistory((prev) => [...prev, ...result.historyPoints].slice(-40));
+    },
+    [mergeAlerts]
+  );
+
   useEffect(() => {
     if (!isRunning) return;
     const intervalMs = simSpeed === 5 ? 320 : simSpeed === 2 ? 750 : 1400;
@@ -370,6 +410,7 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setHistory(r1.initialHistory);
       setAiBriefing(null);
       setAiError(null);
+      setHasStarted(false);
     },
     [mergeAlerts]
   );
@@ -378,20 +419,46 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (scenarioId: string) => {
       const target = scenarios.find((s) => s.id === scenarioId) ?? BUILTIN_SCENARIOS[0];
       setActiveScenarioId(target.id);
-      setIsRunning(false);
+      setIsRunningState(false);
       applyScenarioState(target);
     },
     [scenarios, applyScenarioState]
   );
 
   const resetSimulation = useCallback(() => {
-    setIsRunning(false);
+    setIsRunningState(false);
     applyScenarioState(activeScenario);
   }, [activeScenario, applyScenarioState]);
 
   const setDemandMultiplier = useCallback((val: number) => {
     const clamped = Math.max(0.4, Math.min(2.2, Math.round(val * 100) / 100));
     setSimState((prev) => ({ ...prev, demandMultiplier: clamped }));
+  }, []);
+
+  const setDemandPeriod = useCallback((period: DemandPeriod) => {
+    const cfg = DEMAND_PERIOD_CONFIG[period];
+    const baseState: SimulationState = {
+      ...simStateRef.current,
+      demandPeriod: period,
+      demandMultiplier: cfg.arrivalScale,
+      transferIntensity: cfg.transferScale,
+      simTimeMin: Math.round(cfg.defaultHour * 60),
+    };
+    const res = stepSimulation(baseState, 0.25);
+    setSimState(res.nextState);
+    setMetrics(res.metrics);
+    setPredictions(res.predictions);
+    mergeAlerts(res.alerts);
+  }, [mergeAlerts]);
+
+  const setTransferIntensity = useCallback((val: number) => {
+    const clamped = Math.max(0.5, Math.min(1.6, Math.round(val * 100) / 100));
+    setSimState((prev) => ({ ...prev, transferIntensity: clamped }));
+  }, []);
+
+  const setScenarioSeed = useCallback((seed: number) => {
+    const safeSeed = Math.max(1, Math.floor(seed));
+    setSimState((prev) => ({ ...prev, seed: safeSeed }));
   }, []);
 
   const strategies = useMemo(
@@ -549,9 +616,34 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [mergeAlerts]
   );
 
+  const toggleConnectionAvailability = useCallback(
+    (connId: string) => {
+      const nextBase: SimulationState = {
+        ...simStateRef.current,
+        connections: simStateRef.current.connections.map((c) =>
+          c.id === connId
+            ? {
+                ...c,
+                operationalState: c.operationalState === 'inactive' ? 'active' : 'inactive',
+              }
+            : c
+        ),
+      };
+      const stepRes = stepSimulation(nextBase, 0.25);
+      setSimState(stepRes.nextState);
+      setMetrics(stepRes.metrics);
+      setPredictions(stepRes.predictions);
+      mergeAlerts(stepRes.alerts);
+    },
+    [mergeAlerts]
+  );
+
   const saveCurrentScenario = useCallback(
     async (name: string, description: string): Promise<SimulationScenario> => {
       const now = new Date().toISOString();
+      const inactiveIds = simStateRef.current.connections
+        .filter((c) => c.operationalState === 'inactive')
+        .map((c) => c.id);
       const newScenario: SimulationScenario = {
         id: `scen_${Date.now()}`,
         name: name.trim() || `Scenario ${customScenarios.length + 1}`,
@@ -561,7 +653,11 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         presetKey: activeScenario.presetKey,
         isBuiltIn: false,
         demandMultiplier: simStateRef.current.demandMultiplier,
+        demandPeriod: simStateRef.current.demandPeriod,
+        transferIntensity: simStateRef.current.transferIntensity,
+        seed: simStateRef.current.seed,
         startHour: simStateRef.current.simTimeMin / 60,
+        inactiveConnectionIds: inactiveIds,
         createdAt: now,
         updatedAt: now,
         appliedStrategyIds: [...simStateRef.current.appliedStrategyIds],
@@ -753,12 +849,20 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     mobileNavOpen,
     setMobileNavOpen,
     isRunning,
+    hasStarted,
     setIsRunning,
     simSpeed,
     setSimSpeed,
     stepOnce,
+    advanceByInterval,
     resetSimulation,
     setDemandMultiplier,
+    demandPeriod: simState.demandPeriod ?? 'morning_peak',
+    setDemandPeriod,
+    transferIntensity: simState.transferIntensity ?? 1.0,
+    setTransferIntensity,
+    scenarioSeed: simState.seed ?? 202604,
+    setScenarioSeed,
     lines: simState.lines,
     stations: simState.stations,
     connections: simState.connections,
@@ -775,6 +879,7 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     applyTopRecommendations,
     injectDisruption,
     resolveDisruption,
+    toggleConnectionAvailability,
     cascadeResult,
     runCascadeAnalysis,
     selectedAsset,

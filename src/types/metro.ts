@@ -8,7 +8,9 @@ export type NavigationModule =
   | 'analytics'
   | 'reports';
 
-export type AssetStatus = 'nominal' | 'elevated' | 'high' | 'critical';
+export type AssetStatus = 'nominal' | 'elevated' | 'high' | 'critical' | 'unavailable';
+
+export type DemandPeriod = 'morning_peak' | 'afternoon' | 'evening_peak' | 'off_peak';
 
 export type FailureMode =
   | 'signal_fault'
@@ -60,6 +62,7 @@ export interface Station {
   currentWaitingPassengers: number;
   baseDemandRatePerMin: number;
   alightingRatio: number;
+  transferRatio?: number;
   boardingRatePerMin: number;
   dwellTimeSec: number;
   meteringActive: boolean;
@@ -67,6 +70,9 @@ export interface Station {
   infrastructure: InfrastructureTelemetry;
   status: AssetStatus;
   cumulativeDelayedPassengers: number;
+  lastEntryRatePerMin?: number;
+  lastExitRatePerMin?: number;
+  lastTransferRatePerMin?: number;
 }
 
 export interface RailwayConnection {
@@ -85,6 +91,7 @@ export interface RailwayConnection {
   vibrationMmS: number;
   daysSinceMaintenance: number;
   bidirectional: boolean;
+  operationalState?: 'active' | 'inactive';
   loadFactorPct: number;
   status: AssetStatus;
 }
@@ -229,11 +236,16 @@ export interface SimulationMetrics {
   avgWaitTimeMin: number;
   baselineWaitTimeMin: number;
   networkLoadPct: number;
+  stationOccupancyPct: number;
+  trainUtilizationPct: number;
+  networkAvailabilityPct: number;
   onTimePerformancePct: number;
   overcrowdedStationsCount: number;
   highRiskAssetsCount: number;
   totalPassengersWaiting: number;
   totalPassengersOnboard: number;
+  totalPassengersTransported: number;
+  transferPassengersPerHour: number;
   throughputPerHour: number;
   activeDisruptionsCount: number;
 }
@@ -245,8 +257,12 @@ export interface SimulationScenario {
   presetKey: string;
   isBuiltIn: boolean;
   demandMultiplier: number;
+  demandPeriod?: DemandPeriod;
+  transferIntensity?: number;
+  seed?: number;
   startHour: number;
   headwayOverrideMin?: number;
+  inactiveConnectionIds?: string[];
   seededDisruption?: Omit<DisruptionEvent, 'id' | 'startTick' | 'remainingMin' | 'active'>;
   createdAt: string;
   updatedAt: string;

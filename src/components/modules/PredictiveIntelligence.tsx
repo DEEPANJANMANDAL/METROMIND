@@ -136,9 +136,9 @@ export const PredictiveIntelligence: React.FC = () => {
                         entry.tier === 'critical'
                           ? '#EF4444'
                           : entry.tier === 'high'
-                            ? '#F59E0B'
+                            ? '#F97316'
                             : entry.tier === 'elevated'
-                              ? '#38BDF8'
+                              ? '#FACC15'
                               : '#10B981'
                       }
                     />
@@ -157,7 +157,7 @@ export const PredictiveIntelligence: React.FC = () => {
                 <span className="text-xs font-mono text-indigo-400">
                   {focusedAsset.assetType.toUpperCase()} · {focusedAsset.assetCode}
                 </span>
-                <StatusLabel status={focusedAsset.riskTier} />
+                <StatusLabel status={focusedAsset.riskTier} context="risk" />
               </div>
               <h2 className="font-display text-base font-semibold text-slate-100">
                 {focusedAsset.assetName}
@@ -262,7 +262,7 @@ export const PredictiveIntelligence: React.FC = () => {
                     {item.estimatedRulHours}h
                   </td>
                   <td className="py-2.5 px-4">
-                    <StatusLabel status={item.riskTier} />
+                    <StatusLabel status={item.riskTier} context="risk" />
                   </td>
                   <td className="py-2.5 px-4 text-right">
                     <button

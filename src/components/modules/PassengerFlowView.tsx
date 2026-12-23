@@ -13,6 +13,8 @@ import {
   buildHourlyDemandProfile,
   computeScaledOdFlows,
 } from '../../engine/analyticsEngine';
+import { DEMAND_PERIOD_CONFIG } from '../../engine/simulationEngine';
+import { DemandPeriod } from '../../types/metro';
 import { StatusLabel } from '../StatusText';
 
 export const PassengerFlowView: React.FC = () => {
@@ -22,6 +24,12 @@ export const PassengerFlowView: React.FC = () => {
     odFlows,
     demandMultiplier,
     setDemandMultiplier,
+    demandPeriod,
+    setDemandPeriod,
+    transferIntensity,
+    setTransferIntensity,
+    scenarioSeed,
+    setScenarioSeed,
     metrics,
     setSelectedAsset,
     setActiveModule,
@@ -47,33 +55,123 @@ export const PassengerFlowView: React.FC = () => {
     [stations]
   );
 
+  const periods: DemandPeriod[] = ['morning_peak', 'afternoon', 'evening_peak', 'off_peak'];
+
   return (
     <div className="space-y-6">
-      {/* Demand Multiplier Control */}
-      <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div className="space-y-1">
-          <h2 className="font-display text-sm font-semibold text-slate-100">
-            Passenger Demand & Crowd Sensitivity Control
-          </h2>
-          <p className="text-xs text-slate-400">
-            Adjust network-wide arrival elasticity to stress-test platform saturation and interchange transfers.
-          </p>
+      {/* Demand Period, Intensity & Seed Control */}
+      <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="font-display text-sm font-semibold text-slate-100">
+              Passenger Demand Period & Transfer Behavior Model
+            </h2>
+            <p className="text-xs text-slate-400">
+              {DEMAND_PERIOD_CONFIG[demandPeriod].description}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 bg-[#080D1A] border border-slate-800 rounded-lg p-1">
+            {periods.map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setDemandPeriod(p)}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  demandPeriod === p
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {DEMAND_PERIOD_CONFIG[p].label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="flex items-center gap-4 min-w-[260px]">
-          <label htmlFor="demand-slider" className="text-xs text-slate-300 whitespace-nowrap">
-            Demand Scale: <span className="font-mono tabular-nums font-semibold">{demandMultiplier.toFixed(2)}x</span>
-          </label>
-          <input
-            id="demand-slider"
-            type="range"
-            min={0.5}
-            max={2.0}
-            step={0.05}
-            value={demandMultiplier}
-            onChange={(e) => setDemandMultiplier(Number(e.target.value))}
-            className="w-40 accent-indigo-500"
-          />
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-slate-800/80">
+          <div className="flex items-center justify-between gap-3 bg-[#080D1A] border border-slate-800 rounded-lg px-3.5 py-2.5">
+            <label htmlFor="demand-slider" className="text-xs text-slate-300 whitespace-nowrap">
+              Arrival Scale: <span className="font-mono tabular-nums font-semibold text-indigo-300">{demandMultiplier.toFixed(2)}x</span>
+            </label>
+            <input
+              id="demand-slider"
+              type="range"
+              min={0.5}
+              max={2.0}
+              step={0.05}
+              value={demandMultiplier}
+              onChange={(e) => setDemandMultiplier(Number(e.target.value))}
+              className="w-32 accent-indigo-500"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-3 bg-[#080D1A] border border-slate-800 rounded-lg px-3.5 py-2.5">
+            <label htmlFor="transfer-slider" className="text-xs text-slate-300 whitespace-nowrap">
+              Transfer Rate: <span className="font-mono tabular-nums font-semibold text-sky-300">{transferIntensity.toFixed(2)}x</span>
+            </label>
+            <input
+              id="transfer-slider"
+              type="range"
+              min={0.5}
+              max={1.6}
+              step={0.05}
+              value={transferIntensity}
+              onChange={(e) => setTransferIntensity(Number(e.target.value))}
+              className="w-32 accent-sky-500"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-3 bg-[#080D1A] border border-slate-800 rounded-lg px-3.5 py-2.5">
+            <label htmlFor="seed-input" className="text-xs text-slate-300 whitespace-nowrap">
+              Deterministic Seed
+            </label>
+            <input
+              id="seed-input"
+              type="number"
+              min={1}
+              max={9999999}
+              value={scenarioSeed}
+              onChange={(e) => setScenarioSeed(Number(e.target.value) || 202604)}
+              className="w-28 h-7 px-2 rounded bg-[#0F172A] border border-slate-700 text-xs font-mono tabular-nums text-slate-100 text-right focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Live Flow Summary Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-4">
+          <div className="text-xs text-slate-400">Platform Queues</div>
+          <div className="font-mono tabular-nums text-xl font-semibold text-slate-100 mt-1">
+            {metrics.totalPassengersWaiting.toLocaleString()} pax
+          </div>
+          <div className="text-[11px] font-mono tabular-nums text-slate-400">
+            {metrics.stationOccupancyPct.toFixed(1)}% station occupancy
+          </div>
+        </div>
+        <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-4">
+          <div className="text-xs text-slate-400">Onboard Consist Load</div>
+          <div className="font-mono tabular-nums text-xl font-semibold text-slate-100 mt-1">
+            {metrics.totalPassengersOnboard.toLocaleString()} pax
+          </div>
+          <div className="text-[11px] font-mono tabular-nums text-slate-400">
+            {metrics.trainUtilizationPct.toFixed(1)}% fleet utilization
+          </div>
+        </div>
+        <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-4">
+          <div className="text-xs text-slate-400">Interchange Transfers</div>
+          <div className="font-mono tabular-nums text-xl font-semibold text-sky-400 mt-1">
+            {metrics.transferPassengersPerHour.toLocaleString()} /hr
+          </div>
+          <div className="text-[11px] text-slate-400">Cross-line interchange flow</div>
+        </div>
+        <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-4">
+          <div className="text-xs text-slate-400">Total Transported</div>
+          <div className="font-mono tabular-nums text-xl font-semibold text-emerald-400 mt-1">
+            {metrics.totalPassengersTransported.toLocaleString()}
+          </div>
+          <div className="text-[11px] text-slate-400">Completed passenger trips</div>
         </div>
       </div>
 
@@ -161,7 +259,7 @@ export const PassengerFlowView: React.FC = () => {
         <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-800/80">
             <h2 className="font-display text-sm font-semibold text-slate-100">
-              Station Platform & Dwell Telemetry
+              Station Platform Queue, Entry & Interchange Flow
             </h2>
           </div>
           <div className="overflow-x-auto">
@@ -169,9 +267,9 @@ export const PassengerFlowView: React.FC = () => {
               <thead>
                 <tr className="border-b border-slate-800 text-[11px] font-medium text-slate-400 bg-[#0B1120]">
                   <th className="py-2.5 px-4">Station</th>
-                  <th className="py-2.5 px-4 text-right">Waiting</th>
-                  <th className="py-2.5 px-4 text-right">Cap</th>
-                  <th className="py-2.5 px-4 text-right">Load</th>
+                  <th className="py-2.5 px-4 text-right">Queue / Cap</th>
+                  <th className="py-2.5 px-4 text-right">Entry / Exit</th>
+                  <th className="py-2.5 px-4 text-right">Transfers</th>
                   <th className="py-2.5 px-4">Status</th>
                 </tr>
               </thead>
@@ -196,13 +294,13 @@ export const PassengerFlowView: React.FC = () => {
                         )}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-200">
-                        {st.currentWaitingPassengers}
+                        {st.currentWaitingPassengers}/{st.platformCapacity} ({loadPct}%)
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-400">
-                        {st.platformCapacity}
+                        {(st.lastEntryRatePerMin ?? st.baseDemandRatePerMin).toFixed(0)} / {(st.lastExitRatePerMin ?? 0).toFixed(0)} p/m
                       </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-100">
-                        {loadPct}%
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-sky-300">
+                        {st.isInterchange ? `${(st.lastTransferRatePerMin ?? 0).toFixed(1)} p/m` : '—'}
                       </td>
                       <td className="py-2.5 px-4">
                         <StatusLabel status={st.status} />

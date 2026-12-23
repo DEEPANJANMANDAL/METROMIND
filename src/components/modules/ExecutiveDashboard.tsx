@@ -135,20 +135,20 @@ export const ExecutiveDashboard: React.FC = () => {
             {metrics.networkLoadPct.toFixed(1)}%
           </div>
           <div className="text-xs text-slate-400 font-mono tabular-nums">
-            {metrics.totalPassengersWaiting.toLocaleString()} waiting · {metrics.totalPassengersOnboard.toLocaleString()} onboard
+            {metrics.totalPassengersWaiting.toLocaleString()} queued · {metrics.trainUtilizationPct.toFixed(1)}% train load
           </div>
         </div>
 
         <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-4 space-y-2">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>On-Time Service</span>
+            <span>On-Time & Availability</span>
             <TrainFront className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="font-mono tabular-nums text-2xl font-semibold text-slate-100">
             {metrics.onTimePerformancePct.toFixed(1)}%
           </div>
           <div className="text-xs text-slate-400 font-mono tabular-nums">
-            {metrics.activeTrains - metrics.delayedTrains}/{metrics.activeTrains} consists on schedule
+            {metrics.activeTrains - metrics.delayedTrains}/{metrics.activeTrains} on time · {metrics.networkAvailabilityPct.toFixed(0)}% open
           </div>
         </div>
 
@@ -161,20 +161,20 @@ export const ExecutiveDashboard: React.FC = () => {
             {metrics.highRiskAssetsCount}
           </div>
           <div className="text-xs text-slate-400 font-mono tabular-nums">
-            {metrics.overcrowdedStationsCount} stations ≥78% load
+            {metrics.overcrowdedStationsCount} stations ≥75% · {metrics.delayedTrains} delayed
           </div>
         </div>
 
         <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-4 space-y-2">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Active Disruptions</span>
+            <span>Transported & Incidents</span>
             <Zap className="w-4 h-4 text-rose-400" />
           </div>
           <div className="font-mono tabular-nums text-2xl font-semibold text-slate-100">
-            {metrics.activeDisruptionsCount}
+            {metrics.totalPassengersTransported.toLocaleString()}
           </div>
           <div className="text-xs text-slate-400 font-mono tabular-nums">
-            Throughput {metrics.throughputPerHour.toLocaleString()} pax/h
+            {metrics.activeDisruptionsCount} incidents · {metrics.throughputPerHour.toLocaleString()} pax/h
           </div>
         </div>
       </div>
@@ -390,7 +390,7 @@ export const ExecutiveDashboard: React.FC = () => {
                   <span className="text-xs font-medium text-slate-200 truncate">
                     {risk.assetName}
                   </span>
-                  <StatusLabel status={risk.riskTier} />
+                  <StatusLabel status={risk.riskTier} context="risk" />
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-slate-400">
                   <span className="truncate">{risk.primaryDriver}</span>

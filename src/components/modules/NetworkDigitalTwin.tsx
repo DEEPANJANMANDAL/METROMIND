@@ -1,15 +1,41 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowRight,
+  Ban,
+  CheckCircle2,
   Layers,
+  Maximize2,
+  Minus,
+  Plus,
   ShieldAlert,
   TrainFront,
   Wrench,
   Zap,
 } from 'lucide-react';
 import { useMetro } from '../../context/MetroContext';
+import { AssetStatus } from '../../types/metro';
 import { StatusLabel, formatSpeed } from '../StatusText';
 
 type OverlayMode = 'congestion' | 'risk' | 'speed';
+
+const BASE_W = 1020;
+const BASE_H = 610;
+
+function statusHexColor(status: AssetStatus): string {
+  switch (status) {
+    case 'unavailable':
+      return '#64748B';
+    case 'critical':
+      return '#EF4444';
+    case 'high':
+      return '#F97316';
+    case 'elevated':
+      return '#FACC15';
+    case 'nominal':
+    default:
+      return '#10B981';
+  }
+}
 
 export const NetworkDigitalTwin: React.FC = () => {
   const {
@@ -19,25 +45,64 @@ export const NetworkDigitalTwin: React.FC = () => {
     trains,
     disruptions,
     predictions,
+    metrics,
     selectedAsset,
     setSelectedAsset,
     injectDisruption,
+    toggleConnectionAvailability,
     setActiveModule,
     settings,
   } = useMetro();
 
   const [overlayMode, setOverlayMode] = useState<OverlayMode>('congestion');
   const [lineFilter, setLineFilter] = useState<string>('ALL');
+  const [zoom, setZoom] = useState<number>(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const dragRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    origPanX: number;
+    origPanY: number;
+    moved: boolean;
+  }>({ active: false, startX: 0, startY: 0, origPanX: 0, origPanY: 0, moved: false });
 
-  const stationMap = useMemo(
-    () => new Map(stations.map((s) => [s.id, s])),
-    [stations]
-  );
+  const clampZoom = (z: number) => Math.max(0.8, Math.min(2.6, Math.round(z * 100) / 100));
+
+  const clampPan = (px: number, py: number, z: number) => {
+    const viewW = BASE_W / z;
+    const viewH = BASE_H / z;
+    const minX = -BASE_W * 0.25;
+    const maxX = BASE_W - viewW + BASE_W * 0.25;
+    const minY = -BASE_H * 0.25;
+    const maxY = BASE_H - viewH + BASE_H * 0.25;
+    return {
+      x: Math.max(minX, Math.min(maxX, px)),
+      y: Math.max(minY, Math.min(maxY, py)),
+    };
+  };
+
+  const applyZoom = (nextZ: number) => {
+    const clamped = clampZoom(nextZ);
+    const oldW = BASE_W / zoom;
+    const oldH = BASE_H / zoom;
+    const newW = BASE_W / clamped;
+    const newH = BASE_H / clamped;
+    const centerX = pan.x + oldW / 2;
+    const centerY = pan.y + oldH / 2;
+    const nextPan = clampPan(centerX - newW / 2, centerY - newH / 2, clamped);
+    setZoom(clamped);
+    setPan(nextPan);
+  };
+
+  const resetView = () => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  };
+
+  const stationMap = useMemo(() => new Map(stations.map((s) => [s.id, s])), [stations]);
   const lineMap = useMemo(() => new Map(lines.map((l) => [l.id, l])), [lines]);
-  const predMap = useMemo(
-    () => new Map(predictions.map((p) => [p.assetId, p])),
-    [predictions]
-  );
+  const predMap = useMemo(() => new Map(predictions.map((p) => [p.assetId, p])), [predictions]);
 
   const visibleConnections = useMemo(
     () =>
@@ -63,7 +128,6 @@ export const NetworkDigitalTwin: React.FC = () => {
     [trains, lineFilter]
   );
 
-  // Compute SVG coordinates for each train along its current segment
   const trainPositions = useMemo(() => {
     return visibleTrains.map((train) => {
       const fromId = train.routeStationIds[train.currentSegmentIndex];
@@ -90,8 +154,88 @@ export const NetworkDigitalTwin: React.FC = () => {
 
   const selectedPred = selectedAsset ? predMap.get(selectedAsset.id) : undefined;
 
+  const connectedNeighbors = useMemo(() => {
+    if (!selectedStation) return [];
+    return connections
+      .filter(
+        (c) =>
+          c.fromStationId === selectedStation.id || c.toStationId === selectedStation.id
+      )
+      .map((conn) => {
+        const neighborId =
+          conn.fromStationId === selectedStation.id ? conn.toStationId : conn.fromStationId;
+        const neighbor = stationMap.get(neighborId);
+        const line = lineMap.get(conn.lineId);
+        return { conn, neighbor, line };
+      })
+      .filter((item) => Boolean(item.neighbor));
+  }, [selectedStation, connections, stationMap, lineMap]);
+
+  const trainsNearStation = useMemo(() => {
+    if (!selectedStation) return [];
+    return trains.filter((t) => {
+      const a = t.routeStationIds[t.currentSegmentIndex];
+      const b = t.routeStationIds[t.currentSegmentIndex + 1];
+      return a === selectedStation.id || b === selectedStation.id;
+    });
+  }, [selectedStation, trains]);
+
+  const viewBoxStr = `${pan.x.toFixed(1)} ${pan.y.toFixed(1)} ${(BASE_W / zoom).toFixed(1)} ${(BASE_H / zoom).toFixed(1)}`;
+
   return (
     <div className="space-y-4">
+      {/* Real-Time Network State Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2.5">
+        <div className="bg-[#0F172A] border border-slate-800/90 rounded-lg px-3 py-2">
+          <div className="text-[11px] text-slate-400">Sim Clock</div>
+          <div className="font-mono tabular-nums text-sm font-semibold text-slate-100">
+            {metrics.timeLabel}
+          </div>
+        </div>
+        <div className="bg-[#0F172A] border border-slate-800/90 rounded-lg px-3 py-2">
+          <div className="text-[11px] text-slate-400">Active Trains</div>
+          <div className="font-mono tabular-nums text-sm font-semibold text-slate-100">
+            {metrics.activeTrains} <span className="text-xs font-normal text-amber-400">({metrics.delayedTrains} delayed)</span>
+          </div>
+        </div>
+        <div className="bg-[#0F172A] border border-slate-800/90 rounded-lg px-3 py-2">
+          <div className="text-[11px] text-slate-400">Station Occupancy</div>
+          <div className="font-mono tabular-nums text-sm font-semibold text-slate-100">
+            {metrics.stationOccupancyPct.toFixed(1)}%
+          </div>
+        </div>
+        <div className="bg-[#0F172A] border border-slate-800/90 rounded-lg px-3 py-2">
+          <div className="text-[11px] text-slate-400">Platform Queues</div>
+          <div className="font-mono tabular-nums text-sm font-semibold text-slate-100">
+            {metrics.totalPassengersWaiting.toLocaleString()}
+          </div>
+        </div>
+        <div className="bg-[#0F172A] border border-slate-800/90 rounded-lg px-3 py-2">
+          <div className="text-[11px] text-slate-400">Train Utilization</div>
+          <div className="font-mono tabular-nums text-sm font-semibold text-slate-100">
+            {metrics.trainUtilizationPct.toFixed(1)}%
+          </div>
+        </div>
+        <div className="bg-[#0F172A] border border-slate-800/90 rounded-lg px-3 py-2">
+          <div className="text-[11px] text-slate-400">Network Availability</div>
+          <div className="font-mono tabular-nums text-sm font-semibold text-emerald-400">
+            {metrics.networkAvailabilityPct.toFixed(1)}%
+          </div>
+        </div>
+        <div className="bg-[#0F172A] border border-slate-800/90 rounded-lg px-3 py-2">
+          <div className="text-[11px] text-slate-400">Avg Wait Time</div>
+          <div className="font-mono tabular-nums text-sm font-semibold text-slate-100">
+            {metrics.avgWaitTimeMin.toFixed(2)} min
+          </div>
+        </div>
+        <div className="bg-[#0F172A] border border-slate-800/90 rounded-lg px-3 py-2">
+          <div className="text-[11px] text-slate-400">Transported</div>
+          <div className="font-mono tabular-nums text-sm font-semibold text-indigo-300">
+            {metrics.totalPassengersTransported.toLocaleString()}
+          </div>
+        </div>
+      </div>
+
       {/* Toolbar */}
       <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -101,7 +245,7 @@ export const NetworkDigitalTwin: React.FC = () => {
           </span>
           {(
             [
-              { id: 'congestion', label: 'Passenger Congestion' },
+              { id: 'congestion', label: 'Operational Status' },
               { id: 'risk', label: 'Failure Risk' },
               { id: 'speed', label: 'Corridor Speed' },
             ] as { id: OverlayMode; label: string }[]
@@ -158,26 +302,99 @@ export const NetworkDigitalTwin: React.FC = () => {
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         {/* Interactive SVG Digital Twin */}
         <div className="xl:col-span-2 bg-[#0F172A] border border-slate-800/90 rounded-xl p-4 space-y-3">
-          <div className="flex items-center justify-between text-xs text-slate-400">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
             <span>
-              Interactive Schematic · Click any station, corridor, or train to inspect live telemetry
+              Drag to pan · Scroll or +/- to zoom · Click any station, corridor, or train to inspect
             </span>
-            <span className="font-mono tabular-nums">
-              {visibleTrains.length} consists · {visibleStations.length} stations
-            </span>
+
+            {/* Zoom & Pan Navigation Controls */}
+            <div className="flex items-center gap-1 bg-[#080D1A] border border-slate-800 rounded-lg p-1">
+              <button
+                type="button"
+                onClick={() => applyZoom(zoom - 0.25)}
+                aria-label="Zoom out network schematic"
+                title="Zoom out"
+                className="p-1 rounded text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <span
+                data-testid="twin-zoom-readout"
+                className="px-1.5 font-mono tabular-nums text-[11px] text-slate-200 min-w-[44px] text-center"
+              >
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => applyZoom(zoom + 0.25)}
+                aria-label="Zoom in network schematic"
+                title="Zoom in"
+                className="p-1 rounded text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={resetView}
+                aria-label="Reset zoom and pan"
+                title="Reset view"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] text-slate-300 hover:text-white hover:bg-slate-800 transition-colors whitespace-nowrap"
+              >
+                <Maximize2 className="w-3 h-3" />
+                <span>Reset</span>
+              </button>
+            </div>
           </div>
 
           <div
             data-testid="digital-twin-canvas"
-            className="w-full bg-[#080D1A] border border-slate-800/80 rounded-lg overflow-hidden"
+            className="w-full bg-[#080D1A] border border-slate-800/80 rounded-lg overflow-hidden cursor-grab active:cursor-grabbing touch-none"
+            onWheel={(e) => {
+              e.preventDefault();
+              const delta = e.deltaY < 0 ? 0.15 : -0.15;
+              applyZoom(zoom + delta);
+            }}
+            onPointerDown={(e) => {
+              dragRef.current = {
+                active: true,
+                startX: e.clientX,
+                startY: e.clientY,
+                origPanX: pan.x,
+                origPanY: pan.y,
+                moved: false,
+              };
+            }}
+            onPointerMove={(e) => {
+              if (!dragRef.current.active) return;
+              const dx = e.clientX - dragRef.current.startX;
+              const dy = e.clientY - dragRef.current.startY;
+              if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+                dragRef.current.moved = true;
+              }
+              const rect = e.currentTarget.getBoundingClientRect();
+              const scaleX = (BASE_W / zoom) / Math.max(1, rect.width);
+              const scaleY = (BASE_H / zoom) / Math.max(1, rect.height);
+              setPan(
+                clampPan(
+                  dragRef.current.origPanX - dx * scaleX,
+                  dragRef.current.origPanY - dy * scaleY,
+                  zoom
+                )
+              );
+            }}
+            onPointerUp={() => {
+              dragRef.current.active = false;
+            }}
+            onPointerLeave={() => {
+              dragRef.current.active = false;
+            }}
           >
             <svg
-              viewBox="0 0 1020 610"
+              viewBox={viewBoxStr}
               className="w-full h-auto block select-none"
               role="img"
               aria-label="MetroMind AI Interactive Network Schematic"
             >
-              {/* Subtle schematic coordinate grid */}
               <defs>
                 <pattern id="metroGrid" width="40" height="40" patternUnits="userSpaceOnUse">
                   <path
@@ -188,7 +405,7 @@ export const NetworkDigitalTwin: React.FC = () => {
                   />
                 </pattern>
               </defs>
-              <rect width="1020" height="610" fill="url(#metroGrid)" />
+              <rect x="-400" y="-400" width="1820" height="1410" fill="url(#metroGrid)" />
 
               {/* Track Corridors */}
               {visibleConnections.map((conn) => {
@@ -199,35 +416,49 @@ export const NetworkDigitalTwin: React.FC = () => {
                 const pred = predMap.get(conn.id);
                 const isSelected =
                   selectedAsset?.type === 'connection' && selectedAsset.id === conn.id;
+                const isUnavailable = conn.operationalState === 'inactive';
                 const hasDisruption = disruptions.some(
                   (d) => d.active && d.targetType === 'connection' && d.targetId === conn.id
                 );
 
                 let strokeColor = line?.color ?? '#38BDF8';
-                if (overlayMode === 'risk' && pred) {
-                  strokeColor =
-                    pred.riskTier === 'critical'
-                      ? '#EF4444'
-                      : pred.riskTier === 'high'
-                        ? '#F59E0B'
-                        : pred.riskTier === 'elevated'
-                          ? '#38BDF8'
-                          : '#10B981';
+                if (isUnavailable) {
+                  strokeColor = '#64748B';
+                } else if (overlayMode === 'risk' && pred) {
+                  strokeColor = statusHexColor(pred.riskTier);
                 } else if (overlayMode === 'speed') {
-                  const ratio = conn.activeSpeedLimitKmh / conn.maxSpeedKmh;
+                  const ratio = conn.activeSpeedLimitKmh / Math.max(1, conn.maxSpeedKmh);
                   strokeColor =
-                    ratio < 0.65 ? '#EF4444' : ratio < 0.88 ? '#F59E0B' : '#10B981';
+                    ratio < 0.6 ? '#EF4444' : ratio < 0.85 ? '#F97316' : ratio < 0.95 ? '#FACC15' : '#10B981';
+                } else if (hasDisruption || conn.status === 'critical') {
+                  strokeColor = '#EF4444';
                 }
 
-                // Slight parallel offset for overlapping L4/L1 segments
                 const offset = conn.lineId === 'L4' ? 4 : conn.lineId === 'L3' ? -4 : 0;
+                const midX = (s1.x + s2.x) / 2 + offset;
+                const midY = (s1.y + s2.y) / 2 + offset;
 
                 return (
                   <g
                     key={conn.id}
-                    onClick={() => setSelectedAsset({ type: 'connection', id: conn.id })}
+                    tabIndex={0}
+                    aria-label={`Corridor ${conn.code}: ${s1.name} to ${s2.name}, status ${conn.status}`}
+                    onClick={() => {
+                      if (!dragRef.current.moved) {
+                        setSelectedAsset({ type: 'connection', id: conn.id });
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedAsset({ type: 'connection', id: conn.id });
+                      }
+                    }}
                     className="cursor-pointer"
                   >
+                    <title>
+                      {`${conn.code} (${s1.name} ↔ ${s2.name}) · ${isUnavailable ? 'Unavailable / Closed' : `${conn.activeSpeedLimitKmh} km/h · ${conn.loadFactorPct}% load`}`}
+                    </title>
                     <line
                       x1={s1.x + offset}
                       y1={s1.y + offset}
@@ -236,7 +467,7 @@ export const NetworkDigitalTwin: React.FC = () => {
                       stroke="transparent"
                       strokeWidth={18}
                     />
-                    {hasDisruption && (
+                    {hasDisruption && !isUnavailable && (
                       <line
                         x1={s1.x + offset}
                         y1={s1.y + offset}
@@ -255,10 +486,26 @@ export const NetworkDigitalTwin: React.FC = () => {
                       y2={s2.y + offset}
                       stroke={strokeColor}
                       strokeWidth={isSelected ? 6 : 4}
-                      strokeOpacity={isSelected ? 1 : 0.82}
-                      strokeDasharray={hasDisruption ? '8 5' : undefined}
+                      strokeOpacity={isUnavailable ? 0.65 : isSelected ? 1 : 0.85}
+                      strokeDasharray={isUnavailable ? '6 6' : hasDisruption ? '8 5' : undefined}
                       strokeLinecap="round"
                     />
+                    {isUnavailable && (
+                      <text
+                        x={midX}
+                        y={midY - 6}
+                        textAnchor="middle"
+                        fill="#CBD5E1"
+                        fontSize="9"
+                        fontWeight="600"
+                        fontFamily="JetBrains Mono, monospace"
+                        stroke="#080D1A"
+                        strokeWidth={3.5}
+                        paintOrder="stroke"
+                      >
+                        CLOSED
+                      </text>
+                    )}
                   </g>
                 );
               })}
@@ -275,45 +522,54 @@ export const NetworkDigitalTwin: React.FC = () => {
                   (d) => d.active && d.targetType === 'station' && d.targetId === st.id
                 );
 
-                let ringColor = '#38BDF8';
-                if (overlayMode === 'congestion') {
-                  ringColor =
-                    loadPct >= 90
-                      ? '#EF4444'
-                      : loadPct >= 75
-                        ? '#F59E0B'
-                        : loadPct >= 55
-                          ? '#38BDF8'
-                          : '#10B981';
-                } else if (overlayMode === 'risk' && pred) {
-                  ringColor =
-                    pred.riskTier === 'critical'
-                      ? '#EF4444'
-                      : pred.riskTier === 'high'
-                        ? '#F59E0B'
-                        : '#10B981';
-                } else {
-                  ringColor = st.isInterchange ? '#818CF8' : '#38BDF8';
-                }
+                const effectiveStatus: AssetStatus = hasDisruption
+                  ? 'critical'
+                  : overlayMode === 'risk' && pred
+                    ? pred.riskTier
+                    : st.status;
+                const ringColor = statusHexColor(effectiveStatus);
 
-                // Clean non-overlapping label placement
                 const isBottomTerminus = st.id === 'ST-S1' || st.id === 'ST-P1';
                 const nameY = isBottomTerminus ? st.y + 24 : st.y - 18;
                 const subY = isBottomTerminus ? st.y + 37 : st.y + 23;
+                const statusTag =
+                  effectiveStatus === 'critical'
+                    ? 'CRIT'
+                    : effectiveStatus === 'high'
+                      ? 'HIGH'
+                      : effectiveStatus === 'elevated'
+                        ? 'ELEV'
+                        : 'NORM';
 
                 return (
                   <g
                     key={st.id}
-                    onClick={() => setSelectedAsset({ type: 'station', id: st.id })}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Station ${st.name} (${st.code}), ${loadPct}% platform load, status ${st.status}`}
+                    onClick={() => {
+                      if (!dragRef.current.moved) {
+                        setSelectedAsset({ type: 'station', id: st.id });
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedAsset({ type: 'station', id: st.id });
+                      }
+                    }}
                     className="cursor-pointer"
                   >
-                    {(hasDisruption || loadPct >= 82) && (
+                    <title>
+                      {`${st.name} (${st.code}) · ${st.currentWaitingPassengers}/${st.platformCapacity} waiting (${loadPct}%) · Status: ${st.status}`}
+                    </title>
+                    {(hasDisruption || loadPct >= 75) && (
                       <circle
                         cx={st.x}
                         cy={st.y}
                         r={st.isInterchange ? 19 : 15}
-                        fill={hasDisruption ? '#EF4444' : '#F59E0B'}
-                        fillOpacity={0.18}
+                        fill={hasDisruption || loadPct >= 90 ? '#EF4444' : '#F97316'}
+                        fillOpacity={0.2}
                       />
                     )}
                     <circle
@@ -345,7 +601,7 @@ export const NetworkDigitalTwin: React.FC = () => {
                       x={st.x}
                       y={subY}
                       textAnchor="middle"
-                      fill="#94A3B8"
+                      fill={loadPct >= 75 || hasDisruption ? ringColor : '#94A3B8'}
                       fontSize="10"
                       fontFamily="JetBrains Mono, monospace"
                       stroke="#080D1A"
@@ -354,7 +610,7 @@ export const NetworkDigitalTwin: React.FC = () => {
                     >
                       {overlayMode === 'risk' && pred
                         ? `${pred.failureProbabilityPct}% risk`
-                        : `${loadPct}% load`}
+                        : `${loadPct}% · ${statusTag}`}
                     </text>
                   </g>
                 );
@@ -366,20 +622,36 @@ export const NetworkDigitalTwin: React.FC = () => {
                 const isSelected =
                   selectedAsset?.type === 'train' && selectedAsset.id === train.id;
                 const fill =
-                  train.status === 'held' || train.delaySec > 120
-                    ? '#F59E0B'
-                    : line?.color ?? '#38BDF8';
+                  train.status === 'held'
+                    ? '#EF4444'
+                    : train.delaySec > 90
+                      ? '#F97316'
+                      : line?.color ?? '#38BDF8';
 
                 return (
                   <g
                     key={train.id}
                     transform={`translate(${x}, ${y})`}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Train ${train.code}, ${train.passengerLoad} of ${train.capacity} passengers, status ${train.status}`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setSelectedAsset({ type: 'train', id: train.id });
+                      if (!dragRef.current.moved) {
+                        setSelectedAsset({ type: 'train', id: train.id });
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedAsset({ type: 'train', id: train.id });
+                      }
                     }}
                     className="cursor-pointer"
                   >
+                    <title>
+                      {`${train.code} (${line?.code}) · ${train.passengerLoad}/${train.capacity} pax · ${train.speedKmh} km/h · ${train.status}`}
+                    </title>
                     <rect
                       x={-9}
                       y={-5}
@@ -396,30 +668,35 @@ export const NetworkDigitalTwin: React.FC = () => {
             </svg>
           </div>
 
+          {/* Accessible Color + Label + Symbol Legend */}
           <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400 pt-1">
             <div className="flex flex-wrap items-center gap-4">
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
-                Nominal (&lt;55%)
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Green: Normal (&lt;55%)</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-sky-400" />
-                Elevated (55–74%)
+                <span className="w-2.5 h-2.5 rounded-full bg-yellow-400" />
+                <span>Yellow: Elevated Demand (55–74%)</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-400" />
-                High Load / Delayed (75–89%)
+                <span className="w-2.5 h-2.5 rounded-full bg-orange-500" />
+                <span>Orange: High Congestion (75–89%)</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-400" />
-                Critical / Disrupted (≥90%)
+                <ShieldAlert className="w-3.5 h-3.5 text-rose-400" />
+                <span>Red: Major Disruption (≥90%)</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Ban className="w-3.5 h-3.5 text-slate-400" />
+                <span>Grey Dashed: Inactive / Unavailable</span>
               </span>
             </div>
           </div>
         </div>
 
         {/* Asset Telemetry Inspector */}
-        <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-5 space-y-5">
+        <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-5 space-y-4">
           {selectedStation && (
             <>
               <div className="space-y-1">
@@ -438,35 +715,103 @@ export const NetworkDigitalTwin: React.FC = () => {
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-3">
-                  <div className="text-[11px] text-slate-400">Platform Waiting</div>
-                  <div className="font-mono tabular-nums text-base font-semibold text-slate-100 mt-0.5">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-2.5">
+                  <div className="text-[11px] text-slate-400">Platform Queue</div>
+                  <div className="font-mono tabular-nums text-sm font-semibold text-slate-100 mt-0.5">
                     {selectedStation.currentWaitingPassengers} / {selectedStation.platformCapacity}
                   </div>
                 </div>
-                <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-3">
-                  <div className="text-[11px] text-slate-400">Demand Inflow</div>
-                  <div className="font-mono tabular-nums text-base font-semibold text-slate-100 mt-0.5">
-                    {selectedStation.baseDemandRatePerMin} pax/m
+                <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-2.5">
+                  <div className="text-[11px] text-slate-400">Station Capacity</div>
+                  <div className="font-mono tabular-nums text-sm font-semibold text-slate-100 mt-0.5">
+                    {Math.round((selectedStation.currentWaitingPassengers / Math.max(1, selectedStation.concourseCapacity)) * 100)}% of {selectedStation.concourseCapacity}
                   </div>
                 </div>
-                <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-3">
-                  <div className="text-[11px] text-slate-400">Signal Health</div>
-                  <div className="font-mono tabular-nums text-base font-semibold text-slate-100 mt-0.5">
-                    {selectedStation.infrastructure.signalHealthPct}%
+                <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-2.5">
+                  <div className="text-[11px] text-slate-400">Entry / Exit Rate</div>
+                  <div className="font-mono tabular-nums text-sm font-semibold text-slate-100 mt-0.5">
+                    {(selectedStation.lastEntryRatePerMin ?? selectedStation.baseDemandRatePerMin).toFixed(1)} / {(selectedStation.lastExitRatePerMin ?? 0).toFixed(1)} p/m
                   </div>
                 </div>
-                <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-3">
-                  <div className="text-[11px] text-slate-400">Track Wear</div>
-                  <div className="font-mono tabular-nums text-base font-semibold text-slate-100 mt-0.5">
-                    {selectedStation.infrastructure.trackWearPct}%
+                <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-2.5">
+                  <div className="text-[11px] text-slate-400">Interchange Transfers</div>
+                  <div className="font-mono tabular-nums text-sm font-semibold text-slate-100 mt-0.5">
+                    {selectedStation.isInterchange
+                      ? `${(selectedStation.lastTransferRatePerMin ?? 0).toFixed(1)} pax/m`
+                      : 'Non-Interchange'}
                   </div>
                 </div>
               </div>
 
+              {/* Connected Stations */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-slate-200">
+                    Connected Stations ({connectedNeighbors.length})
+                  </span>
+                  <span className="text-[11px] text-slate-400">Click to navigate</span>
+                </div>
+                <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                  {connectedNeighbors.map(({ conn, neighbor, line }) => {
+                    if (!neighbor) return null;
+                    return (
+                      <button
+                        key={conn.id}
+                        type="button"
+                        data-testid={`connected-station-${neighbor.id}`}
+                        onClick={() => setSelectedAsset({ type: 'station', id: neighbor.id })}
+                        className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#080D1A] border border-slate-800 hover:border-indigo-500/50 text-left transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-slate-200 truncate flex items-center gap-1.5">
+                            <span
+                              className="w-2 h-2 rounded-sm shrink-0"
+                              style={{ backgroundColor: line?.color ?? '#38BDF8' }}
+                            />
+                            <span>{neighbor.name}</span>
+                          </div>
+                          <div className="text-[11px] font-mono tabular-nums text-slate-400">
+                            {conn.code} · {conn.distanceKm} km · {conn.baseTravelTimeMin} min
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <StatusLabel status={conn.status} compact />
+                          <ArrowRight className="w-3.5 h-3.5 text-slate-500" />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Trains near station */}
+              {trainsNearStation.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-medium text-slate-200">
+                    Adjacent Consists ({trainsNearStation.length})
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {trainsNearStation.slice(0, 6).map((tr) => (
+                      <button
+                        key={tr.id}
+                        type="button"
+                        onClick={() => setSelectedAsset({ type: 'train', id: tr.id })}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#080D1A] border border-slate-800 hover:border-indigo-500/50 text-[11px] font-mono tabular-nums text-slate-200"
+                      >
+                        <TrainFront className="w-3 h-3 text-sky-400" />
+                        <span>{tr.code}</span>
+                        <span className="text-slate-400">
+                          {Math.round((tr.passengerLoad / Math.max(1, tr.capacity)) * 100)}%
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {selectedPred && (
-                <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-3.5 space-y-2">
+                <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-3 space-y-1">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-slate-200 flex items-center gap-1.5">
                       <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
@@ -476,7 +821,7 @@ export const NetworkDigitalTwin: React.FC = () => {
                       {selectedPred.failureProbabilityPct}% · RUL {selectedPred.estimatedRulHours}h
                     </span>
                   </div>
-                  <p className="text-xs text-slate-400">{selectedPred.recommendedAction}</p>
+                  <p className="text-[11px] text-slate-400">{selectedPred.recommendedAction}</p>
                 </div>
               )}
 
@@ -528,61 +873,100 @@ export const NetworkDigitalTwin: React.FC = () => {
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2.5">
                 <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-3">
                   <div className="text-[11px] text-slate-400">Active Speed Limit</div>
-                  <div className="font-mono tabular-nums text-base font-semibold text-slate-100 mt-0.5">
-                    {formatSpeed(selectedConn.activeSpeedLimitKmh, settings.speedUnit)}
+                  <div className="font-mono tabular-nums text-sm font-semibold text-slate-100 mt-0.5">
+                    {selectedConn.operationalState === 'inactive'
+                      ? 'Closed (0)'
+                      : formatSpeed(selectedConn.activeSpeedLimitKmh, settings.speedUnit)}
+                  </div>
+                </div>
+                <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-3">
+                  <div className="text-[11px] text-slate-400">Segment Utilization</div>
+                  <div className="font-mono tabular-nums text-sm font-semibold text-slate-100 mt-0.5">
+                    {selectedConn.loadFactorPct}%
                   </div>
                 </div>
                 <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-3">
                   <div className="text-[11px] text-slate-400">Signal Block Health</div>
-                  <div className="font-mono tabular-nums text-base font-semibold text-slate-100 mt-0.5">
+                  <div className="font-mono tabular-nums text-sm font-semibold text-slate-100 mt-0.5">
                     {selectedConn.signalBlockHealthPct}%
                   </div>
                 </div>
                 <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-3">
                   <div className="text-[11px] text-slate-400">Track Condition</div>
-                  <div className="font-mono tabular-nums text-base font-semibold text-slate-100 mt-0.5">
+                  <div className="font-mono tabular-nums text-sm font-semibold text-slate-100 mt-0.5">
                     {selectedConn.trackConditionPct}%
-                  </div>
-                </div>
-                <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-3">
-                  <div className="text-[11px] text-slate-400">Vibration</div>
-                  <div className="font-mono tabular-nums text-base font-semibold text-slate-100 mt-0.5">
-                    {selectedConn.vibrationMmS} mm/s
                   </div>
                 </div>
               </div>
 
+              {/* Endpoint Quick Navigation */}
+              <div className="grid grid-cols-2 gap-2">
+                {[selectedConn.fromStationId, selectedConn.toStationId].map((stId) => {
+                  const st = stationMap.get(stId);
+                  if (!st) return null;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setSelectedAsset({ type: 'station', id: st.id })}
+                      className="px-3 py-2 rounded-lg bg-[#080D1A] border border-slate-800 hover:border-indigo-500/50 text-left text-xs text-slate-200 truncate"
+                    >
+                      Inspect {st.name}
+                    </button>
+                  );
+                })}
+              </div>
+
               {selectedPred && (
-                <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-3.5 space-y-1.5">
+                <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-3 space-y-1">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-slate-200">Predicted Failure Risk</span>
                     <span className="font-mono tabular-nums font-semibold text-amber-300">
                       {selectedPred.failureProbabilityPct}%
                     </span>
                   </div>
-                  <p className="text-xs text-slate-400">{selectedPred.recommendedAction}</p>
+                  <p className="text-[11px] text-slate-400">{selectedPred.recommendedAction}</p>
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  injectDisruption({
-                    targetType: 'connection',
-                    targetId: selectedConn.id,
-                    failureMode: 'signal_fault',
-                    severity: 2,
-                    durationMin: 40,
-                  });
-                }}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-xs font-medium text-rose-200 transition-colors"
-              >
-                <Zap className="w-3.5 h-3.5" />
-                <span>Inject Signal Fault on Corridor</span>
-              </button>
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => toggleConnectionAvailability(selectedConn.id)}
+                  className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg border text-xs font-medium transition-colors ${
+                    selectedConn.operationalState === 'inactive'
+                      ? 'bg-emerald-600/20 hover:bg-emerald-600/30 border-emerald-500/40 text-emerald-200'
+                      : 'bg-slate-800 hover:bg-slate-700 border-slate-600 text-slate-200'
+                  }`}
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                  <span>
+                    {selectedConn.operationalState === 'inactive'
+                      ? 'Reopen Corridor Connection'
+                      : 'Close Corridor (Set Unavailable)'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    injectDisruption({
+                      targetType: 'connection',
+                      targetId: selectedConn.id,
+                      failureMode: 'signal_fault',
+                      severity: 2,
+                      durationMin: 40,
+                    });
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-xs font-medium text-rose-200 transition-colors"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>Inject Signal Fault on Corridor</span>
+                </button>
+              </div>
             </>
           )}
 
@@ -603,8 +987,8 @@ export const NetworkDigitalTwin: React.FC = () => {
                 </h2>
                 <p className="text-xs text-slate-400">
                   Segment:{' '}
-                  {stationMap.get(selectedTrain.routeStationIds[selectedTrain.currentSegmentIndex])?.code} →{' '}
-                  {stationMap.get(selectedTrain.routeStationIds[selectedTrain.currentSegmentIndex + 1])?.code}
+                  {stationMap.get(selectedTrain.routeStationIds[selectedTrain.currentSegmentIndex])?.name} →{' '}
+                  {stationMap.get(selectedTrain.routeStationIds[selectedTrain.currentSegmentIndex + 1])?.name}
                 </p>
               </div>
 
@@ -618,7 +1002,8 @@ export const NetworkDigitalTwin: React.FC = () => {
                 <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-3">
                   <div className="text-[11px] text-slate-400">Onboard Load</div>
                   <div className="font-mono tabular-nums text-base font-semibold text-slate-100 mt-0.5">
-                    {selectedTrain.passengerLoad} / {selectedTrain.capacity}
+                    {selectedTrain.passengerLoad} / {selectedTrain.capacity} (
+                    {Math.round((selectedTrain.passengerLoad / Math.max(1, selectedTrain.capacity)) * 100)}%)
                   </div>
                 </div>
                 <div className="bg-[#080D1A] border border-slate-800 rounded-lg p-3">
@@ -633,6 +1018,26 @@ export const NetworkDigitalTwin: React.FC = () => {
                     {selectedTrain.direction === 1 ? 'Inbound / Fwd' : 'Outbound / Rev'}
                   </div>
                 </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                {[
+                  selectedTrain.routeStationIds[selectedTrain.currentSegmentIndex],
+                  selectedTrain.routeStationIds[selectedTrain.currentSegmentIndex + 1],
+                ].map((stId) => {
+                  const st = stationMap.get(stId);
+                  if (!st) return null;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setSelectedAsset({ type: 'station', id: st.id })}
+                      className="px-3 py-2 rounded-lg bg-[#080D1A] border border-slate-800 hover:border-indigo-500/50 text-left text-xs text-slate-200 truncate"
+                    >
+                      Inspect {st.name}
+                    </button>
+                  );
+                })}
               </div>
             </>
           )}

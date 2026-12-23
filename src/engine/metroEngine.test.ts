@@ -16,6 +16,8 @@ import {
   computeOptimizationStrategies,
 } from './optimizationEngine';
 import {
+  SimulationState,
+  advanceSimulationByInterval,
   applyStrategyEffectsToState,
   formatSimClock,
   stepSimulation,
@@ -76,16 +78,20 @@ test('disruption cascade propagates delays across network hops and scales with s
 
 test('simulation step advances clock, updates train positions, and responds to optimization strategies', () => {
   const initialTrains = createInitialTrains(INITIAL_LINES);
-  const state = {
+  const state: SimulationState = {
     simTimeMin: 8 * 60 + 15,
     tickCount: 0,
     demandMultiplier: 1.32,
+    demandPeriod: 'morning_peak',
+    transferIntensity: 1.15,
+    seed: 202604,
+    totalPassengersTransported: 0,
     lines: INITIAL_LINES,
     stations: INITIAL_STATIONS,
     connections: INITIAL_CONNECTIONS,
     trains: initialTrains,
     disruptions: [],
-    appliedStrategyIds: [] as string[],
+    appliedStrategyIds: [],
   };
 
   const step1 = stepSimulation(state, 0.5);
@@ -93,6 +99,7 @@ test('simulation step advances clock, updates train positions, and responds to o
   assert.equal(formatSimClock(step1.nextState.simTimeMin), '08:15:30');
   assert.ok(step1.metrics.avgWaitTimeMin > 0);
   assert.ok(step1.metrics.networkLoadPct > 0);
+  assert.equal(step1.metrics.networkAvailabilityPct, 100);
 
   const strategies = computeOptimizationStrategies(
     step1.nextState.lines,
@@ -124,4 +131,121 @@ test('simulation step advances clock, updates train positions, and responds to o
   );
   assert.ok(projection[3].optimizedWaitMin < projection[3].baselineWaitMin);
   assert.ok(projection[3].optimizedLoadPct < projection[3].baselineLoadPct);
+});
+
+test('simulation enforces strict passenger, capacity, transfer, and deterministic seed invariants across 40 steps', () => {
+  const makeState = (seed: number): SimulationState => ({
+    simTimeMin: 8 * 60 + 15,
+    tickCount: 0,
+    demandMultiplier: 1.35,
+    demandPeriod: 'morning_peak',
+    transferIntensity: 1.2,
+    seed,
+    totalPassengersTransported: 0,
+    lines: INITIAL_LINES.map((l) => ({ ...l })),
+    stations: INITIAL_STATIONS.map((s) => ({ ...s, infrastructure: { ...s.infrastructure } })),
+    connections: INITIAL_CONNECTIONS.map((c) => ({ ...c, operationalState: 'active' })),
+    trains: createInitialTrains(INITIAL_LINES),
+    disruptions: [],
+    appliedStrategyIds: [],
+  });
+
+  // 1. Determinism check + advanceSimulationByInterval equivalence
+  const baseA = makeState(777123);
+  let seqState = makeState(777123);
+  let seqMetrics = stepSimulation(seqState, 0.5).metrics;
+  seqState = stepSimulation(seqState, 0.5).nextState;
+  for (let i = 1; i < 10; i++) {
+    const r = stepSimulation(seqState, 0.5);
+    seqState = r.nextState;
+    seqMetrics = r.metrics;
+  }
+
+  const jumped = advanceSimulationByInterval(baseA, 5, 0.5);
+  assert.deepEqual(jumped.metrics, seqMetrics);
+
+  // 2. Multi-step invariants (40 steps = 20 minutes)
+  let curr = makeState(424242);
+  let prevTransported = 0;
+
+  for (let step = 0; step < 40; step++) {
+    const res = stepSimulation(curr, 0.5);
+    curr = res.nextState;
+
+    assert.ok(
+      res.metrics.totalPassengersTransported >= prevTransported,
+      'Total transported passengers must be monotonically non-decreasing'
+    );
+    prevTransported = res.metrics.totalPassengersTransported;
+
+    for (const st of curr.stations) {
+      assert.ok(st.currentWaitingPassengers >= 0, `Negative waiting passengers at ${st.id}`);
+      if (!st.isInterchange || st.lineIds.length <= 1) {
+        assert.equal(
+          st.lastTransferRatePerMin ?? 0,
+          0,
+          `Non-interchange station ${st.id} must have zero transfers`
+        );
+      }
+    }
+
+    for (const tr of curr.trains) {
+      assert.ok(tr.passengerLoad >= 0, `Negative onboard load on ${tr.id}`);
+      assert.ok(tr.passengerLoad <= tr.capacity, `Capacity exceeded on ${tr.id}`);
+      assert.ok(tr.currentSegmentIndex >= 0 && tr.currentSegmentIndex <= tr.routeStationIds.length - 2);
+      assert.ok(tr.progressAlongSegment >= 0 && tr.progressAlongSegment <= 1);
+    }
+  }
+
+  assert.ok(prevTransported > 0, 'Passengers must be transported over 20 minutes of operation');
+});
+
+test('unavailable corridor prevents train entry, lowers availability, and recovers when reopened', () => {
+  const closedConnections = INITIAL_CONNECTIONS.map((c) =>
+    c.id === 'C-L4-4' ? { ...c, operationalState: 'inactive' as const } : { ...c, operationalState: 'active' as const }
+  );
+
+  // Place all L4 trains on segments other than C-L4-4 (segment index 3) initially
+  const trains = createInitialTrains(INITIAL_LINES).map((t) =>
+    t.lineId === 'L4' && t.currentSegmentIndex === 3
+      ? { ...t, currentSegmentIndex: 2, progressAlongSegment: 0.7, direction: 1 as const }
+      : t
+  );
+
+  const state: SimulationState = {
+    simTimeMin: 22 * 60 + 30,
+    tickCount: 0,
+    demandMultiplier: 0.65,
+    demandPeriod: 'off_peak',
+    transferIntensity: 0.75,
+    seed: 9911,
+    totalPassengersTransported: 0,
+    lines: INITIAL_LINES,
+    stations: INITIAL_STATIONS,
+    connections: closedConnections,
+    trains,
+    disruptions: [],
+    appliedStrategyIds: [],
+  };
+
+  const advanced = advanceSimulationByInterval(state, 10, 0.5);
+  const closedConn = advanced.nextState.connections.find((c) => c.id === 'C-L4-4')!;
+  assert.equal(closedConn.status, 'unavailable');
+  assert.equal(closedConn.activeSpeedLimitKmh, 0);
+  assert.ok(advanced.metrics.networkAvailabilityPct < 100);
+
+  // Ensure no L4 train enters segment index 3 (ST-F1 <-> ST-P1) while closed
+  for (const t of advanced.nextState.trains.filter((tr) => tr.lineId === 'L4')) {
+    assert.notEqual(t.currentSegmentIndex, 3, `Train ${t.code} entered inactive corridor C-L4-4`);
+  }
+
+  // Reopen connection and verify availability recovers to 100%
+  const reopenedState: SimulationState = {
+    ...advanced.nextState,
+    connections: advanced.nextState.connections.map((c) =>
+      c.id === 'C-L4-4' ? { ...c, operationalState: 'active' } : c
+    ),
+  };
+  const recovered = stepSimulation(reopenedState, 0.5);
+  assert.equal(recovered.metrics.networkAvailabilityPct, 100);
 });

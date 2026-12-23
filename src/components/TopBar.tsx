@@ -1,11 +1,11 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Bell,
+  FastForward,
   Menu,
   Pause,
   Play,
   RotateCcw,
-  StepForward,
   UserCircle2,
 } from 'lucide-react';
 import { useMetro } from '../context/MetroContext';
@@ -30,10 +30,11 @@ export const TopBar: React.FC = () => {
     activeScenarioId,
     selectScenario,
     isRunning,
+    hasStarted,
     setIsRunning,
     simSpeed,
     setSimSpeed,
-    stepOnce,
+    advanceByInterval,
     resetSimulation,
     metrics,
     unreadAlertsCount,
@@ -43,8 +44,10 @@ export const TopBar: React.FC = () => {
     user,
   } = useMetro();
 
+  const [stepIntervalMin, setStepIntervalMin] = useState<number>(2);
   const formattedClock = formatSimClock(metrics.simTimeMin, settings.timeFormat);
   const titleObj = MODULE_TITLES[activeModule] ?? MODULE_TITLES.overview;
+  const runLabel = isRunning ? 'Pause' : hasStarted ? 'Resume' : 'Start';
 
   return (
     <header className="sticky top-0 z-30 h-16 bg-[#0B1120]/95 backdrop-blur-sm border-b border-slate-800/90 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4">
@@ -67,7 +70,7 @@ export const TopBar: React.FC = () => {
           <div className="hidden sm:flex items-center gap-2 text-xs text-slate-400">
             <span className="font-mono tabular-nums text-slate-300">{formattedClock}</span>
             <span aria-hidden="true">·</span>
-            <span>{isRunning ? 'Simulation Running' : 'Simulation Paused'}</span>
+            <span>{isRunning ? 'Simulation Running' : hasStarted ? 'Simulation Paused' : 'Simulation Ready'}</span>
             <span aria-hidden="true">·</span>
             <span>Simulated Data</span>
           </div>
@@ -75,7 +78,7 @@ export const TopBar: React.FC = () => {
       </div>
 
       {/* Center/Right: Scenario selector + Sim controls + Alerts + Profile */}
-      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
         {/* Scenario selector */}
         <div className="hidden md:flex items-center gap-2">
           <label htmlFor="scenario-select" className="sr-only">
@@ -85,7 +88,7 @@ export const TopBar: React.FC = () => {
             id="scenario-select"
             value={activeScenarioId}
             onChange={(e) => selectScenario(e.target.value)}
-            className="h-9 px-3 rounded-lg bg-[#0F172A] border border-slate-700/80 text-xs font-medium text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 max-w-[210px]"
+            className="h-9 px-2.5 rounded-lg bg-[#0F172A] border border-slate-700/80 text-xs font-medium text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 max-w-[195px]"
           >
             {scenarios.map((sc) => (
               <option key={sc.id} value={sc.id}>
@@ -100,7 +103,7 @@ export const TopBar: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsRunning(!isRunning)}
-            aria-label={isRunning ? 'Pause simulation' : 'Start simulation'}
+            aria-label={isRunning ? 'Pause simulation' : hasStarted ? 'Resume simulation' : 'Start simulation'}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
               isRunning
                 ? 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
@@ -108,17 +111,43 @@ export const TopBar: React.FC = () => {
             }`}
           >
             {isRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">{isRunning ? 'Pause' : 'Run'}</span>
+            <span className="hidden sm:inline">{runLabel}</span>
           </button>
+
+          <div className="hidden sm:flex items-center gap-1 border-l border-slate-800 pl-1">
+            <label htmlFor="interval-step-select" className="sr-only">
+              Time interval to advance
+            </label>
+            <select
+              id="interval-step-select"
+              value={stepIntervalMin}
+              onChange={(e) => setStepIntervalMin(Number(e.target.value))}
+              className="h-7 px-1.5 rounded bg-[#080D1A] border border-slate-700/70 text-[11px] font-mono tabular-nums text-slate-200 focus:outline-none"
+            >
+              <option value={0.5}>+30s</option>
+              <option value={2}>+2m</option>
+              <option value={5}>+5m</option>
+              <option value={15}>+15m</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => advanceByInterval(stepIntervalMin)}
+              title={`Advance simulation by ${stepIntervalMin < 1 ? '30 seconds' : `${stepIntervalMin} minutes`}`}
+              aria-label="Advance simulation by selected interval"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-slate-200 hover:text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            >
+              <FastForward className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Advance</span>
+            </button>
+          </div>
 
           <button
             type="button"
-            onClick={stepOnce}
-            title="Advance 30 seconds"
+            onClick={() => advanceByInterval(stepIntervalMin)}
             aria-label="Step simulation forward"
-            className="p-1.5 rounded-md text-slate-300 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
+            className="sm:hidden p-1.5 rounded-md text-slate-300 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
           >
-            <StepForward className="w-3.5 h-3.5" />
+            <FastForward className="w-3.5 h-3.5" />
           </button>
 
           <button
