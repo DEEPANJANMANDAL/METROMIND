@@ -1,0 +1,820 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { User } from 'firebase/auth';
+import {
+  BUILTIN_SCENARIOS,
+  INITIAL_CONNECTIONS,
+  INITIAL_LINES,
+  INITIAL_OD_FLOWS,
+  INITIAL_OPERATOR_SETTINGS,
+  INITIAL_STATIONS,
+  createInitialTrains,
+} from '../data/metroNetworkSeed';
+import {
+  DisruptionInput,
+  getFailureModePenalties,
+  simulateDisruptionCascade,
+} from '../engine/disruptionEngine';
+import { computeOptimizationStrategies } from '../engine/optimizationEngine';
+import { evaluateAllFailurePredictions } from '../engine/predictiveEngine';
+import {
+  SimulationState,
+  applyStrategyEffectsToState,
+  stepSimulation,
+} from '../engine/simulationEngine';
+import {
+  signInOperatorWithGoogle,
+  signOutOperator,
+  subscribeToAuth,
+  testFirestoreConnection,
+} from '../services/firebaseClient';
+import {
+  deleteScenarioFromCloud,
+  loadCloudScenarios,
+  loadLocalReports,
+  loadLocalScenarios,
+  loadLocalSettings,
+  loadOperatorSettingsFromCloud,
+  saveLocalReports,
+  saveLocalScenarios,
+  saveLocalSettings,
+  saveOperatorSettingsToCloud,
+  saveOptimizationReportToCloud,
+  saveScenarioToCloud,
+} from '../services/persistenceService';
+import {
+  AiOperationalBriefing,
+  AlertNotification,
+  DisruptionCascadeResult,
+  DisruptionEvent,
+  FailurePrediction,
+  MetroLine,
+  NavigationModule,
+  OperatorSettings,
+  OptimizationReport,
+  OptimizationStrategy,
+  OriginDestinationFlow,
+  RailwayConnection,
+  SimulationHistoryPoint,
+  SimulationMetrics,
+  SimulationScenario,
+  Station,
+  Train,
+} from '../types/metro';
+
+interface MetroContextValue {
+  activeModule: NavigationModule;
+  setActiveModule: (m: NavigationModule) => void;
+  sidebarCollapsed: boolean;
+  setSidebarCollapsed: (v: boolean) => void;
+  mobileNavOpen: boolean;
+  setMobileNavOpen: (v: boolean) => void;
+
+  // Simulation runtime
+  isRunning: boolean;
+  setIsRunning: (v: boolean) => void;
+  simSpeed: 1 | 2 | 5;
+  setSimSpeed: (s: 1 | 2 | 5) => void;
+  stepOnce: () => void;
+  resetSimulation: () => void;
+  setDemandMultiplier: (val: number) => void;
+
+  // Network state
+  lines: MetroLine[];
+  stations: Station[];
+  connections: RailwayConnection[];
+  trains: Train[];
+  odFlows: OriginDestinationFlow[];
+  disruptions: DisruptionEvent[];
+  demandMultiplier: number;
+  metrics: SimulationMetrics;
+  history: SimulationHistoryPoint[];
+  predictions: FailurePrediction[];
+  strategies: OptimizationStrategy[];
+  appliedStrategyIds: string[];
+  toggleOptimizationStrategy: (strategyId: string) => void;
+  applyTopRecommendations: () => void;
+
+  // Disruption simulation & cascade
+  injectDisruption: (input: DisruptionInput) => void;
+  resolveDisruption: (id: string) => void;
+  cascadeResult: DisruptionCascadeResult | null;
+  runCascadeAnalysis: (input: DisruptionInput) => DisruptionCascadeResult;
+
+  // Selection for Digital Twin inspector
+  selectedAsset: { type: 'station' | 'connection' | 'train'; id: string } | null;
+  setSelectedAsset: (asset: { type: 'station' | 'connection' | 'train'; id: string } | null) => void;
+
+  // Scenarios & Reports
+  scenarios: SimulationScenario[];
+  activeScenarioId: string;
+  activeScenario: SimulationScenario;
+  selectScenario: (scenarioId: string) => void;
+  saveCurrentScenario: (name: string, description: string) => Promise<SimulationScenario>;
+  deleteCustomScenario: (scenarioId: string) => Promise<void>;
+  reports: OptimizationReport[];
+  saveOptimizationReport: (title: string) => Promise<OptimizationReport>;
+
+  // Alerts & Notifications
+  alerts: AlertNotification[];
+  unreadAlertsCount: number;
+  markAllAlertsRead: () => void;
+  notificationOpen: boolean;
+  setNotificationOpen: (v: boolean) => void;
+
+  // Operator settings & Auth
+  settings: OperatorSettings;
+  updateSettings: (next: OperatorSettings) => Promise<void>;
+  settingsModalOpen: boolean;
+  setSettingsModalOpen: (v: boolean) => void;
+  user: User | null;
+  authReady: boolean;
+  authBusy: boolean;
+  signInWithGoogle: () => Promise<void>;
+  signOut: () => Promise<void>;
+  persistenceNotice: string | null;
+
+  // AI Operational Advisor
+  aiBriefing: AiOperationalBriefing | null;
+  aiLoading: boolean;
+  aiError: string | null;
+  requestAiBriefing: () => Promise<void>;
+}
+
+const MetroContext = createContext<MetroContextValue | null>(null);
+
+function buildInitialSimulationState(scenario: SimulationScenario): SimulationState {
+  const lines = INITIAL_LINES.map((l) => ({
+    ...l,
+    headwayMin: scenario.headwayOverrideMin ?? l.baseHeadwayMin,
+  }));
+  const stations = INITIAL_STATIONS.map((s) => ({
+    ...s,
+    infrastructure: { ...s.infrastructure },
+    currentWaitingPassengers: Math.round(s.currentWaitingPassengers * scenario.demandMultiplier),
+  }));
+  const connections = INITIAL_CONNECTIONS.map((c) => ({ ...c }));
+  const trains = createInitialTrains(lines);
+
+  const disruptions: DisruptionEvent[] = scenario.seededDisruption
+    ? [
+        {
+          id: `DIS-SEED-${scenario.id}`,
+          ...scenario.seededDisruption,
+          startTick: 0,
+          remainingMin: scenario.seededDisruption.durationMin,
+          active: true,
+        },
+      ]
+    : [];
+
+  return {
+    simTimeMin: Math.round(scenario.startHour * 60),
+    tickCount: 0,
+    demandMultiplier: scenario.demandMultiplier,
+    lines,
+    stations,
+    connections,
+    trains,
+    disruptions,
+    appliedStrategyIds: [...(scenario.appliedStrategyIds ?? [])],
+  };
+}
+
+function warmUpSimulation(scenario: SimulationScenario, steps = 8) {
+  let state = buildInitialSimulationState(scenario);
+  let lastResult = stepSimulation(state, 0.5);
+  const history: SimulationHistoryPoint[] = [
+    {
+      tick: lastResult.metrics.tickCount,
+      timeLabel: lastResult.metrics.timeLabel,
+      avgWaitTimeMin: lastResult.metrics.avgWaitTimeMin,
+      networkLoadPct: lastResult.metrics.networkLoadPct,
+      onTimePerformancePct: lastResult.metrics.onTimePerformancePct,
+      totalWaitingPax: lastResult.metrics.totalPassengersWaiting,
+      totalOnboardPax: lastResult.metrics.totalPassengersOnboard,
+      throughputPerHour: lastResult.metrics.throughputPerHour,
+    },
+  ];
+  state = lastResult.nextState;
+
+  for (let i = 1; i < steps; i++) {
+    lastResult = stepSimulation(state, 0.5);
+    state = lastResult.nextState;
+    history.push({
+      tick: lastResult.metrics.tickCount,
+      timeLabel: lastResult.metrics.timeLabel,
+      avgWaitTimeMin: lastResult.metrics.avgWaitTimeMin,
+      networkLoadPct: lastResult.metrics.networkLoadPct,
+      onTimePerformancePct: lastResult.metrics.onTimePerformancePct,
+      totalWaitingPax: lastResult.metrics.totalPassengersWaiting,
+      totalOnboardPax: lastResult.metrics.totalPassengersOnboard,
+      throughputPerHour: lastResult.metrics.throughputPerHour,
+    });
+  }
+
+  return { ...lastResult, initialHistory: history };
+}
+
+export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [activeModule, setActiveModule] = useState<NavigationModule>('overview');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [notificationOpen, setNotificationOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+
+  const [customScenarios, setCustomScenarios] = useState<SimulationScenario[]>(() => loadLocalScenarios());
+  const [reports, setReports] = useState<OptimizationReport[]>(() => loadLocalReports());
+  const [settings, setSettings] = useState<OperatorSettings>(() => loadLocalSettings());
+  const [activeScenarioId, setActiveScenarioId] = useState<string>(BUILTIN_SCENARIOS[0].id);
+
+  const scenarios = useMemo(
+    () => [...BUILTIN_SCENARIOS, ...customScenarios],
+    [customScenarios]
+  );
+
+  const activeScenario = useMemo(
+    () => scenarios.find((s) => s.id === activeScenarioId) ?? BUILTIN_SCENARIOS[0],
+    [scenarios, activeScenarioId]
+  );
+
+  // Boot simulation synchronously with 8 warm-up ticks so initial metrics & trajectory curve are populated immediately
+  const initialBoot = useMemo(() => warmUpSimulation(BUILTIN_SCENARIOS[0], 8), []);
+
+  const [simState, setSimState] = useState<SimulationState>(initialBoot.nextState);
+  const [metrics, setMetrics] = useState<SimulationMetrics>(initialBoot.metrics);
+  const [predictions, setPredictions] = useState<FailurePrediction[]>(initialBoot.predictions);
+  const [alerts, setAlerts] = useState<AlertNotification[]>(initialBoot.alerts);
+  const [history, setHistory] = useState<SimulationHistoryPoint[]>(initialBoot.initialHistory);
+  const [readAlertIds, setReadAlertIds] = useState<Set<string>>(() => new Set());
+
+  const [isRunning, setIsRunning] = useState<boolean>(false);
+  const [simSpeed, setSimSpeed] = useState<1 | 2 | 5>(1);
+  const [selectedAsset, setSelectedAsset] = useState<{
+    type: 'station' | 'connection' | 'train';
+    id: string;
+  } | null>({ type: 'station', id: 'ST-MX' });
+
+  const [cascadeResult, setCascadeResult] = useState<DisruptionCascadeResult | null>(() =>
+    simulateDisruptionCascade(
+      {
+        targetType: 'connection',
+        targetId: 'C-L1-3',
+        failureMode: 'signal_fault',
+        severity: 2,
+        durationMin: 45,
+      },
+      initialBoot.nextState.stations,
+      initialBoot.nextState.connections,
+      initialBoot.nextState.lines
+    )
+  );
+
+  // Auth & Cloud Persistence
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [persistenceNotice, setPersistenceNotice] = useState<string | null>(null);
+
+  // AI Advisor State
+  const [aiBriefing, setAiBriefing] = useState<AiOperationalBriefing | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+
+  const simStateRef = useRef(simState);
+  simStateRef.current = simState;
+
+  // Startup Firestore connection check & auth listener
+  useEffect(() => {
+    testFirestoreConnection();
+    const unsub = subscribeToAuth(async (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (nextUser) {
+        try {
+          const [cloudScenarios, cloudSettings] = await Promise.all([
+            loadCloudScenarios(nextUser.uid),
+            loadOperatorSettingsFromCloud(nextUser.uid),
+          ]);
+          if (cloudScenarios.length > 0) {
+            setCustomScenarios((prev) => {
+              const cloudIds = new Set(cloudScenarios.map((s) => s.id));
+              const localOnly = prev.filter((p) => !cloudIds.has(p.id));
+              return [...cloudScenarios, ...localOnly];
+            });
+          }
+          if (cloudSettings) {
+            setSettings(cloudSettings);
+            saveLocalSettings(cloudSettings);
+          }
+        } catch (err) {
+          console.error('Cloud hydration error:', err);
+          setPersistenceNotice('Cloud sync active with local fallback.');
+        }
+      }
+    });
+    return unsub;
+  }, []);
+
+  const mergeAlerts = useCallback(
+    (incoming: AlertNotification[]) => {
+      setAlerts(
+        incoming.map((a) => ({
+          ...a,
+          read: readAlertIds.has(a.id),
+        }))
+      );
+    },
+    [readAlertIds]
+  );
+
+  const stepOnce = useCallback(() => {
+    const result = stepSimulation(simStateRef.current, 0.5);
+    setSimState(result.nextState);
+    setMetrics(result.metrics);
+    setPredictions(result.predictions);
+    mergeAlerts(result.alerts);
+    setHistory((prev) => {
+      const next = [
+        ...prev,
+        {
+          tick: result.metrics.tickCount,
+          timeLabel: result.metrics.timeLabel,
+          avgWaitTimeMin: result.metrics.avgWaitTimeMin,
+          networkLoadPct: result.metrics.networkLoadPct,
+          onTimePerformancePct: result.metrics.onTimePerformancePct,
+          totalWaitingPax: result.metrics.totalPassengersWaiting,
+          totalOnboardPax: result.metrics.totalPassengersOnboard,
+          throughputPerHour: result.metrics.throughputPerHour,
+        },
+      ];
+      return next.slice(-40);
+    });
+  }, [mergeAlerts]);
+
+  useEffect(() => {
+    if (!isRunning) return;
+    const intervalMs = simSpeed === 5 ? 320 : simSpeed === 2 ? 750 : 1400;
+    const timer = window.setInterval(() => {
+      stepOnce();
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [isRunning, simSpeed, stepOnce]);
+
+  const applyScenarioState = useCallback(
+    (scenario: SimulationScenario) => {
+      const r1 = warmUpSimulation(scenario, 8);
+      setSimState(r1.nextState);
+      setMetrics(r1.metrics);
+      setPredictions(r1.predictions);
+      mergeAlerts(r1.alerts);
+      setHistory(r1.initialHistory);
+      setAiBriefing(null);
+      setAiError(null);
+    },
+    [mergeAlerts]
+  );
+
+  const selectScenario = useCallback(
+    (scenarioId: string) => {
+      const target = scenarios.find((s) => s.id === scenarioId) ?? BUILTIN_SCENARIOS[0];
+      setActiveScenarioId(target.id);
+      setIsRunning(false);
+      applyScenarioState(target);
+    },
+    [scenarios, applyScenarioState]
+  );
+
+  const resetSimulation = useCallback(() => {
+    setIsRunning(false);
+    applyScenarioState(activeScenario);
+  }, [activeScenario, applyScenarioState]);
+
+  const setDemandMultiplier = useCallback((val: number) => {
+    const clamped = Math.max(0.4, Math.min(2.2, Math.round(val * 100) / 100));
+    setSimState((prev) => ({ ...prev, demandMultiplier: clamped }));
+  }, []);
+
+  const strategies = useMemo(
+    () =>
+      computeOptimizationStrategies(
+        simState.lines,
+        simState.stations,
+        simState.trains,
+        simState.disruptions,
+        predictions,
+        simState.appliedStrategyIds
+      ),
+    [
+      simState.lines,
+      simState.stations,
+      simState.trains,
+      simState.disruptions,
+      predictions,
+      simState.appliedStrategyIds,
+    ]
+  );
+
+  const toggleOptimizationStrategy = useCallback(
+    (strategyId: string) => {
+      const target = strategies.find((s) => s.id === strategyId);
+      if (!target) return;
+
+      const currentlyApplied = simStateRef.current.appliedStrategyIds.includes(strategyId);
+      const enable = !currentlyApplied;
+      const nextApplied = enable
+        ? [...simStateRef.current.appliedStrategyIds, strategyId]
+        : simStateRef.current.appliedStrategyIds.filter((id) => id !== strategyId);
+
+      const effect = applyStrategyEffectsToState(
+        simStateRef.current.lines,
+        simStateRef.current.stations,
+        target,
+        enable
+      );
+
+      const updatedBase: SimulationState = {
+        ...simStateRef.current,
+        lines: effect.lines,
+        stations: effect.stations,
+        appliedStrategyIds: nextApplied,
+      };
+      const stepRes = stepSimulation(updatedBase, 0.25);
+      setSimState(stepRes.nextState);
+      setMetrics(stepRes.metrics);
+      setPredictions(stepRes.predictions);
+      mergeAlerts(stepRes.alerts);
+    },
+    [strategies, mergeAlerts]
+  );
+
+  const applyTopRecommendations = useCallback(() => {
+    let workingState = { ...simStateRef.current };
+    const nextApplied = new Set(workingState.appliedStrategyIds);
+    for (const s of strategies.slice(0, 3)) {
+      if (!nextApplied.has(s.id)) {
+        nextApplied.add(s.id);
+        const eff = applyStrategyEffectsToState(workingState.lines, workingState.stations, s, true);
+        workingState = {
+          ...workingState,
+          lines: eff.lines,
+          stations: eff.stations,
+        };
+      }
+    }
+    workingState.appliedStrategyIds = Array.from(nextApplied);
+    const stepRes = stepSimulation(workingState, 0.25);
+    setSimState(stepRes.nextState);
+    setMetrics(stepRes.metrics);
+    setPredictions(stepRes.predictions);
+    mergeAlerts(stepRes.alerts);
+  }, [strategies, mergeAlerts]);
+
+  const runCascadeAnalysis = useCallback((input: DisruptionInput) => {
+    const res = simulateDisruptionCascade(
+      input,
+      simStateRef.current.stations,
+      simStateRef.current.connections,
+      simStateRef.current.lines
+    );
+    setCascadeResult(res);
+    return res;
+  }, []);
+
+  const injectDisruption = useCallback(
+    (input: DisruptionInput) => {
+      const penalties = getFailureModePenalties(input.failureMode, input.severity);
+      let targetName = input.targetId;
+      if (input.targetType === 'station') {
+        targetName =
+          simStateRef.current.stations.find((s) => s.id === input.targetId)?.name ??
+          input.targetId;
+      } else {
+        const conn = simStateRef.current.connections.find((c) => c.id === input.targetId);
+        if (conn) {
+          const f =
+            simStateRef.current.stations.find((s) => s.id === conn.fromStationId)?.name ??
+            conn.fromStationId;
+          const t =
+            simStateRef.current.stations.find((s) => s.id === conn.toStationId)?.name ??
+            conn.toStationId;
+          targetName = `${f} ↔ ${t}`;
+        }
+      }
+
+      const event: DisruptionEvent = {
+        id: `DIS-${Date.now()}`,
+        title: `${penalties.label} (${targetName})`,
+        targetType: input.targetType,
+        targetId: input.targetId,
+        targetName,
+        failureMode: input.failureMode,
+        severity: input.severity,
+        startTick: simStateRef.current.tickCount,
+        durationMin: input.durationMin,
+        remainingMin: input.durationMin,
+        speedPenaltyPct: penalties.speedPenaltyPct,
+        capacityPenaltyPct: penalties.capacityPenaltyPct,
+        active: true,
+      };
+
+      const nextBase: SimulationState = {
+        ...simStateRef.current,
+        disruptions: [event, ...simStateRef.current.disruptions.filter((d) => d.active)],
+      };
+
+      const stepRes = stepSimulation(nextBase, 0.5);
+      setSimState(stepRes.nextState);
+      setMetrics(stepRes.metrics);
+      setPredictions(stepRes.predictions);
+      mergeAlerts(stepRes.alerts);
+      runCascadeAnalysis(input);
+    },
+    [mergeAlerts, runCascadeAnalysis]
+  );
+
+  const resolveDisruption = useCallback(
+    (id: string) => {
+      const nextBase: SimulationState = {
+        ...simStateRef.current,
+        disruptions: simStateRef.current.disruptions.map((d) =>
+          d.id === id ? { ...d, active: false, remainingMin: 0 } : d
+        ),
+      };
+      const stepRes = stepSimulation(nextBase, 0.25);
+      setSimState(stepRes.nextState);
+      setMetrics(stepRes.metrics);
+      setPredictions(stepRes.predictions);
+      mergeAlerts(stepRes.alerts);
+    },
+    [mergeAlerts]
+  );
+
+  const saveCurrentScenario = useCallback(
+    async (name: string, description: string): Promise<SimulationScenario> => {
+      const now = new Date().toISOString();
+      const newScenario: SimulationScenario = {
+        id: `scen_${Date.now()}`,
+        name: name.trim() || `Scenario ${customScenarios.length + 1}`,
+        description:
+          description.trim() ||
+          `Captured at ${metrics.timeLabel} · Load ${metrics.networkLoadPct}%`,
+        presetKey: activeScenario.presetKey,
+        isBuiltIn: false,
+        demandMultiplier: simStateRef.current.demandMultiplier,
+        startHour: simStateRef.current.simTimeMin / 60,
+        createdAt: now,
+        updatedAt: now,
+        appliedStrategyIds: [...simStateRef.current.appliedStrategyIds],
+        lastMetrics: {
+          avgWaitTimeMin: metrics.avgWaitTimeMin,
+          networkLoadPct: metrics.networkLoadPct,
+          onTimePerformancePct: metrics.onTimePerformancePct,
+          highRiskAssetsCount: metrics.highRiskAssetsCount,
+        },
+      };
+
+      const updated = [newScenario, ...customScenarios];
+      setCustomScenarios(updated);
+      saveLocalScenarios(updated);
+      setActiveScenarioId(newScenario.id);
+
+      if (user) {
+        await saveScenarioToCloud(newScenario);
+      }
+      return newScenario;
+    },
+    [customScenarios, metrics, activeScenario.presetKey, user]
+  );
+
+  const deleteCustomScenario = useCallback(
+    async (scenarioId: string) => {
+      const updated = customScenarios.filter((s) => s.id !== scenarioId);
+      setCustomScenarios(updated);
+      saveLocalScenarios(updated);
+      if (activeScenarioId === scenarioId) {
+        selectScenario(BUILTIN_SCENARIOS[0].id);
+      }
+      if (user) {
+        await deleteScenarioFromCloud(scenarioId);
+      }
+    },
+    [customScenarios, activeScenarioId, selectScenario, user]
+  );
+
+  const saveOptimizationReport = useCallback(
+    async (title: string): Promise<OptimizationReport> => {
+      const appliedTitles = strategies
+        .filter((s) => simStateRef.current.appliedStrategyIds.includes(s.id))
+        .map((s) => s.title);
+
+      const report: OptimizationReport = {
+        id: `rep_${Date.now()}`,
+        scenarioId: activeScenario.id,
+        scenarioName: activeScenario.name,
+        title: title.trim() || `${activeScenario.name} — Optimization Run`,
+        createdAt: new Date().toISOString(),
+        baselineWaitMin: metrics.baselineWaitTimeMin,
+        optimizedWaitMin: metrics.avgWaitTimeMin,
+        baselineLoadPct: Math.round((metrics.networkLoadPct * 1.14) * 10) / 10,
+        optimizedLoadPct: metrics.networkLoadPct,
+        crowdingReductionPct:
+          appliedTitles.length > 0
+            ? Math.min(42, Math.round(appliedTitles.length * 11.5))
+            : 0,
+        appliedStrategies: appliedTitles,
+        aiBriefing: aiBriefing?.executiveSummary,
+      };
+
+      const updated = [report, ...reports];
+      setReports(updated);
+      saveLocalReports(updated);
+
+      if (user) {
+        await saveOptimizationReportToCloud(report, activeScenario);
+      }
+      return report;
+    },
+    [strategies, activeScenario, metrics, aiBriefing, reports, user]
+  );
+
+  const markAllAlertsRead = useCallback(() => {
+    const nextRead = new Set(readAlertIds);
+    alerts.forEach((a) => nextRead.add(a.id));
+    setReadAlertIds(nextRead);
+    setAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
+  }, [alerts, readAlertIds]);
+
+  const unreadAlertsCount = useMemo(
+    () => alerts.filter((a) => !a.read).length,
+    [alerts]
+  );
+
+  const updateSettings = useCallback(
+    async (next: OperatorSettings) => {
+      setSettings(next);
+      saveLocalSettings(next);
+      if (user) {
+        await saveOperatorSettingsToCloud(user.uid, next);
+      }
+    },
+    [user]
+  );
+
+  const handleSignInWithGoogle = useCallback(async () => {
+    setAuthBusy(true);
+    setPersistenceNotice(null);
+    try {
+      const signedUser = await signInOperatorWithGoogle();
+      setPersistenceNotice(`Signed in as ${signedUser.displayName || signedUser.email}. Cloud sync active.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google sign-in canceled or failed.';
+      setPersistenceNotice(msg);
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    setAuthBusy(true);
+    try {
+      await signOutOperator();
+      setPersistenceNotice('Signed out. Local session persistence remains active.');
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const requestAiBriefing = useCallback(async () => {
+    setAiLoading(true);
+    setAiError(null);
+    try {
+      const topCongested = [...simStateRef.current.stations]
+        .sort(
+          (a, b) =>
+            b.currentWaitingPassengers / b.platformCapacity -
+            a.currentWaitingPassengers / a.platformCapacity
+        )
+        .slice(0, 4)
+        .map((s) => ({
+          name: s.name,
+          code: s.code,
+          waiting: s.currentWaitingPassengers,
+          capacity: s.platformCapacity,
+          loadPct: Math.round((s.currentWaitingPassengers / s.platformCapacity) * 100),
+        }));
+
+      const res = await fetch('/api/ai/briefing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scenarioName: activeScenario.name,
+          metrics,
+          topRisks: predictions.slice(0, 4).map((p) => ({
+            asset: p.assetName,
+            probPct: p.failureProbabilityPct,
+            rulHours: p.estimatedRulHours,
+            driver: p.primaryDriver,
+          })),
+          topCongested,
+          disruptions: simStateRef.current.disruptions
+            .filter((d) => d.active)
+            .map((d) => ({
+              title: d.title,
+              target: d.targetName,
+              severity: d.severity,
+              remainingMin: Math.round(d.remainingMin),
+            })),
+          candidateStrategies: strategies.slice(0, 4).map((s) => ({
+            title: s.title,
+            waitReductionPct: s.estimatedWaitReductionPct,
+            crowdingReductionPct: s.estimatedCrowdingReductionPct,
+            applied: s.applied,
+          })),
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || `AI service returned status ${res.status}`);
+      }
+      setAiBriefing(data as AiOperationalBriefing);
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Unable to reach AI advisor service.');
+    } finally {
+      setAiLoading(false);
+    }
+  }, [activeScenario.name, metrics, predictions, strategies]);
+
+  const value: MetroContextValue = {
+    activeModule,
+    setActiveModule,
+    sidebarCollapsed,
+    setSidebarCollapsed,
+    mobileNavOpen,
+    setMobileNavOpen,
+    isRunning,
+    setIsRunning,
+    simSpeed,
+    setSimSpeed,
+    stepOnce,
+    resetSimulation,
+    setDemandMultiplier,
+    lines: simState.lines,
+    stations: simState.stations,
+    connections: simState.connections,
+    trains: simState.trains,
+    odFlows: INITIAL_OD_FLOWS,
+    disruptions: simState.disruptions,
+    demandMultiplier: simState.demandMultiplier,
+    metrics,
+    history,
+    predictions,
+    strategies,
+    appliedStrategyIds: simState.appliedStrategyIds,
+    toggleOptimizationStrategy,
+    applyTopRecommendations,
+    injectDisruption,
+    resolveDisruption,
+    cascadeResult,
+    runCascadeAnalysis,
+    selectedAsset,
+    setSelectedAsset,
+    scenarios,
+    activeScenarioId,
+    activeScenario,
+    selectScenario,
+    saveCurrentScenario,
+    deleteCustomScenario,
+    reports,
+    saveOptimizationReport,
+    alerts,
+    unreadAlertsCount,
+    markAllAlertsRead,
+    notificationOpen,
+    setNotificationOpen,
+    settings,
+    updateSettings,
+    settingsModalOpen,
+    setSettingsModalOpen,
+    user,
+    authReady,
+    authBusy,
+    signInWithGoogle: handleSignInWithGoogle,
+    signOut: handleSignOut,
+    persistenceNotice,
+    aiBriefing,
+    aiLoading,
+    aiError,
+    requestAiBriefing,
+  };
+
+  return <MetroContext.Provider value={value}>{children}</MetroContext.Provider>;
+};
+
+export function useMetro(): MetroContextValue {
+  const ctx = useContext(MetroContext);
+  if (!ctx) {
+    throw new Error('useMetro must be used within MetroProvider');
+  }
+  return ctx;
+}

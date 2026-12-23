@@ -1,0 +1,223 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "MetroMind AI operator profile and console preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "operatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "roleTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "controlCenter": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "speedUnit": {
+          "type": "string",
+          "enum": ["km/h", "mph"]
+        },
+        "timeFormat": {
+          "type": "string",
+          "enum": ["24h", "12h"]
+        },
+        "crowdingThresholdPct": {
+          "type": "number"
+        },
+        "riskAlertThresholdPct": {
+          "type": "number"
+        },
+        "autoRecommendStrategies": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "operatorName",
+        "roleTitle",
+        "controlCenter",
+        "speedUnit",
+        "timeFormat",
+        "crowdingThresholdPct",
+        "riskAlertThresholdPct",
+        "autoRecommendStrategies",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SimulationScenarioDoc": {
+      "title": "SimulationScenarioDoc",
+      "description": "Persisted metro simulation scenario configuration and outcome summary.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "presetKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "demandMultiplier": {
+          "type": "number"
+        },
+        "startHour": {
+          "type": "number"
+        },
+        "avgWaitTimeMin": {
+          "type": "number"
+        },
+        "networkLoadPct": {
+          "type": "number"
+        },
+        "onTimePerformancePct": {
+          "type": "number"
+        },
+        "highRiskAssetsCount": {
+          "type": "number"
+        },
+        "appliedStrategyIds": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "description",
+        "presetKey",
+        "demandMultiplier",
+        "startHour",
+        "avgWaitTimeMin",
+        "networkLoadPct",
+        "onTimePerformancePct",
+        "highRiskAssetsCount",
+        "appliedStrategyIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OptimizationReportDoc": {
+      "title": "OptimizationReportDoc",
+      "description": "Persisted optimization report linked to a parent simulation scenario.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "scenarioId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "baselineWaitMin": {
+          "type": "number"
+        },
+        "optimizedWaitMin": {
+          "type": "number"
+        },
+        "crowdingReductionPct": {
+          "type": "number"
+        },
+        "appliedStrategies": {
+          "type": "array"
+        },
+        "aiBriefing": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "scenarioId",
+        "title",
+        "baselineWaitMin",
+        "optimizedWaitMin",
+        "crowdingReductionPct",
+        "appliedStrategies",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private operator profile and simulation threshold settings."
+    },
+    "/scenarios/{scenarioId}": {
+      "schema": { "$ref": "#/entities/SimulationScenarioDoc" },
+      "description": "User-owned simulation scenario snapshots and metrics."
+    },
+    "/scenarios/{scenarioId}/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/OptimizationReportDoc" },
+      "description": "Optimization comparison reports scoped to a parent scenario."
+    }
+  }
+}

@@ -1,0 +1,180 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'operatorName', 'roleTitle', 'controlCenter',
+        'speedUnit', 'timeFormat', 'crowdingThresholdPct',
+        'riskAlertThresholdPct', 'autoRecommendStrategies',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'operatorName', 'roleTitle', 'controlCenter',
+        'speedUnit', 'timeFormat', 'crowdingThresholdPct',
+        'riskAlertThresholdPct', 'autoRecommendStrategies',
+        'createdAt', 'updatedAt'
+      ])
+      && data.uid == userId
+      && isValidId(data.uid)
+      && data.operatorName is string && data.operatorName.size() >= 1 && data.operatorName.size() <= 80
+      && data.roleTitle is string && data.roleTitle.size() >= 1 && data.roleTitle.size() <= 80
+      && data.controlCenter is string && data.controlCenter.size() >= 1 && data.controlCenter.size() <= 100
+      && (data.speedUnit == 'km/h' || data.speedUnit == 'mph')
+      && (data.timeFormat == '24h' || data.timeFormat == '12h')
+      && data.crowdingThresholdPct is number && data.crowdingThresholdPct >= 40 && data.crowdingThresholdPct <= 100
+      && data.riskAlertThresholdPct is number && data.riskAlertThresholdPct >= 20 && data.riskAlertThresholdPct <= 100
+      && data.autoRecommendStrategies is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidScenario(data, scenarioId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'name', 'description', 'presetKey',
+        'demandMultiplier', 'startHour', 'avgWaitTimeMin',
+        'networkLoadPct', 'onTimePerformancePct', 'highRiskAssetsCount',
+        'appliedStrategyIds', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'name', 'description', 'presetKey',
+        'demandMultiplier', 'startHour', 'avgWaitTimeMin',
+        'networkLoadPct', 'onTimePerformancePct', 'highRiskAssetsCount',
+        'appliedStrategyIds', 'createdAt', 'updatedAt'
+      ])
+      && data.id == scenarioId
+      && isValidId(data.id)
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+      && data.description is string && data.description.size() <= 400
+      && data.presetKey is string && data.presetKey.size() >= 1 && data.presetKey.size() <= 64
+      && data.demandMultiplier is number && data.demandMultiplier >= 0.2 && data.demandMultiplier <= 3.0
+      && data.startHour is number && data.startHour >= 0 && data.startHour <= 24
+      && data.avgWaitTimeMin is number && data.avgWaitTimeMin >= 0 && data.avgWaitTimeMin <= 180
+      && data.networkLoadPct is number && data.networkLoadPct >= 0 && data.networkLoadPct <= 300
+      && data.onTimePerformancePct is number && data.onTimePerformancePct >= 0 && data.onTimePerformancePct <= 100
+      && data.highRiskAssetsCount is number && data.highRiskAssetsCount >= 0 && data.highRiskAssetsCount <= 100
+      && data.appliedStrategyIds is list
+      && data.appliedStrategyIds.size() <= 12
+      && (data.appliedStrategyIds.size() == 0 || data.appliedStrategyIds[0] is string)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidOptimizationReport(data, scenarioId, reportId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'scenarioId', 'title',
+        'baselineWaitMin', 'optimizedWaitMin', 'crowdingReductionPct',
+        'appliedStrategies', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'scenarioId', 'title',
+        'baselineWaitMin', 'optimizedWaitMin', 'crowdingReductionPct',
+        'appliedStrategies', 'aiBriefing', 'createdAt'
+      ])
+      && data.id == reportId
+      && isValidId(data.id)
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && data.scenarioId == scenarioId
+      && isValidId(data.scenarioId)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+      && data.baselineWaitMin is number && data.baselineWaitMin >= 0 && data.baselineWaitMin <= 180
+      && data.optimizedWaitMin is number && data.optimizedWaitMin >= 0 && data.optimizedWaitMin <= 180
+      && data.crowdingReductionPct is number && data.crowdingReductionPct >= 0 && data.crowdingReductionPct <= 100
+      && data.appliedStrategies is list
+      && data.appliedStrategies.size() <= 12
+      && (data.appliedStrategies.size() == 0 || data.appliedStrategies[0] is string)
+      && (!('aiBriefing' in data) || (data.aiBriefing is string && data.aiBriefing.size() <= 2000))
+      && data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'operatorName', 'roleTitle', 'controlCenter',
+          'speedUnit', 'timeFormat', 'crowdingThresholdPct',
+          'riskAlertThresholdPct', 'autoRecommendStrategies', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /scenarios/{scenarioId} {
+      allow get: if isValidId(scenarioId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(scenarioId)
+        && isSignedIn()
+        && isValidScenario(incoming(), scenarioId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(scenarioId)
+        && isSignedIn()
+        && existing().ownerId == request.auth.uid
+        && isValidScenario(incoming(), scenarioId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'description', 'demandMultiplier', 'startHour',
+          'avgWaitTimeMin', 'networkLoadPct', 'onTimePerformancePct',
+          'highRiskAssetsCount', 'appliedStrategyIds', 'updatedAt'
+        ]);
+      allow delete: if isValidId(scenarioId) && isSignedIn() && existing().ownerId == request.auth.uid;
+
+      match /reports/{reportId} {
+        allow get: if isValidId(scenarioId) && isValidId(reportId) && isSignedIn()
+          && get(/databases/$(database)/documents/scenarios/$(scenarioId)).data.ownerId == request.auth.uid;
+        allow list: if isValidId(scenarioId) && isSignedIn()
+          && resource.data.ownerId == request.auth.uid
+          && get(/databases/$(database)/documents/scenarios/$(scenarioId)).data.ownerId == request.auth.uid;
+        allow create: if isValidId(scenarioId) && isValidId(reportId)
+          && isSignedIn()
+          && isValidOptimizationReport(incoming(), scenarioId, reportId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/scenarios/$(scenarioId))
+          && get(/databases/$(database)/documents/scenarios/$(scenarioId)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isValidId(scenarioId) && isValidId(reportId) && isSignedIn()
+          && get(/databases/$(database)/documents/scenarios/$(scenarioId)).data.ownerId == request.auth.uid;
+      }
+    }
+  }
+}

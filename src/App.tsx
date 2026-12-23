@@ -1,0 +1,50 @@
+import React from 'react';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { NotificationDrawer } from './components/NotificationDrawer';
+import { SettingsModal } from './components/SettingsModal';
+import { Sidebar } from './components/Sidebar';
+import { TopBar } from './components/TopBar';
+import { AnalyticsView } from './components/modules/AnalyticsView';
+import { DisruptionSimulatorView } from './components/modules/DisruptionSimulatorView';
+import { ExecutiveDashboard } from './components/modules/ExecutiveDashboard';
+import { NetworkDigitalTwin } from './components/modules/NetworkDigitalTwin';
+import { OptimizationView } from './components/modules/OptimizationView';
+import { PassengerFlowView } from './components/modules/PassengerFlowView';
+import { PredictiveIntelligence } from './components/modules/PredictiveIntelligence';
+import { ReportsScenariosView } from './components/modules/ReportsScenariosView';
+import { MetroProvider, useMetro } from './context/MetroContext';
+
+const CommandWorkspace: React.FC = () => {
+  const { activeModule } = useMetro();
+
+  return (
+    <div className="min-h-screen bg-[#080D1A] text-slate-100 flex">
+      <Sidebar />
+      <div className="flex-1 min-w-0 flex flex-col">
+        <TopBar />
+        <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto">
+          {activeModule === 'overview' && <ExecutiveDashboard />}
+          {activeModule === 'twin' && <NetworkDigitalTwin />}
+          {activeModule === 'predictive' && <PredictiveIntelligence />}
+          {activeModule === 'passengers' && <PassengerFlowView />}
+          {activeModule === 'disruptions' && <DisruptionSimulatorView />}
+          {activeModule === 'optimization' && <OptimizationView />}
+          {activeModule === 'analytics' && <AnalyticsView />}
+          {activeModule === 'reports' && <ReportsScenariosView />}
+        </main>
+      </div>
+      <NotificationDrawer />
+      <SettingsModal />
+    </div>
+  );
+};
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <MetroProvider>
+        <CommandWorkspace />
+      </MetroProvider>
+    </ErrorBoundary>
+  );
+}

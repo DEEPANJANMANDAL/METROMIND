@@ -1,0 +1,8 @@
+{
+  "name": "MetroMind AI",
+  "description": "Intelligent Metro Operations, Predictive Failure Detection and Passenger Flow Management System (INVENTRA 2026 PS-04).",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
