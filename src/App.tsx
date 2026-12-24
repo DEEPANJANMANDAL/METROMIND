@@ -6,7 +6,9 @@ import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { ToastViewport } from './components/ToastViewport';
 import { TopBar } from './components/TopBar';
+import { WelcomeModal } from './components/WelcomeModal';
 import { AnalyticsView } from './components/modules/AnalyticsView';
+import { DemoPresentationView } from './components/modules/DemoPresentationView';
 import { DisruptionSimulatorView } from './components/modules/DisruptionSimulatorView';
 import { ExecutiveDashboard } from './components/modules/ExecutiveDashboard';
 import { NetworkDigitalTwin } from './components/modules/NetworkDigitalTwin';
@@ -34,12 +36,14 @@ const CommandWorkspace: React.FC = () => {
           {activeModule === 'optimization' && <OptimizationView />}
           {activeModule === 'analytics' && <AnalyticsView />}
           {activeModule === 'reports' && <ReportsScenariosView />}
+          {activeModule === 'demo' && <DemoPresentationView />}
         </main>
       </div>
       <NotificationDrawer />
       <SettingsModal />
       <ConfirmModal />
       <ToastViewport />
+      <WelcomeModal />
     </div>
   );
 };

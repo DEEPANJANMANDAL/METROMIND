@@ -11,7 +11,22 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = 3000;
 
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
 app.use(express.json({ limit: '256kb' }));
+
+app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (err instanceof SyntaxError && 'body' in err) {
+    res.status(400).json({ error: 'Malformed JSON request body.' });
+    return;
+  }
+  next(err);
+});
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -126,9 +141,9 @@ app.post('/api/ai/briefing', async (req, res) => {
       generatedAt: new Date().toISOString(),
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to generate AI operational briefing.';
+    const message = err instanceof Error ? err.message : 'Unknown error';
     console.error('AI Briefing Error:', message);
-    res.status(500).json({ error: message });
+    res.status(500).json({ error: 'Unable to generate AI operational briefing right now. Please try again shortly.' });
   }
 });
 
@@ -206,9 +221,9 @@ app.post('/api/ai/copilot', async (req, res) => {
       generatedAt: new Date().toISOString(),
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to generate Copilot response.';
+    const message = err instanceof Error ? err.message : 'Unknown error';
     console.error('AI Copilot Error:', message);
-    res.status(500).json({ error: message });
+    res.status(500).json({ error: 'Unable to generate Copilot synthesis right now. Calculated simulation facts remain available.' });
   }
 });
 

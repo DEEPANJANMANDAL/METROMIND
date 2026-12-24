@@ -529,7 +529,12 @@ export function stepSimulation(
       const myPos = segIdx + prog;
       let heldByLead = false;
       for (const other of prev.trains) {
-        if (other.id === train.id || other.lineId !== train.lineId || other.direction !== dir) {
+        if (
+          other.id === train.id ||
+          other.status === 'out_of_service' ||
+          other.lineId !== train.lineId ||
+          other.direction !== dir
+        ) {
           continue;
         }
         const otherPos = other.currentSegmentIndex + other.progressAlongSegment;

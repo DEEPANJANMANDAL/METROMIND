@@ -16,6 +16,7 @@ import {
   trainAndEvaluateFailureClassifier,
 } from './predictiveEngine';
 import { answerCopilotQuestionDeterministically } from './copilotEngine';
+import { computeLinePerformanceBreakdown } from './analyticsEngine';
 import { simulateDisruptionCascade, simulateMultiDisruptionCascade } from './disruptionEngine';
 import {
   WHAT_IF_PRESETS,
@@ -558,5 +559,202 @@ test('constrained multi-objective optimizer and reproducible Baseline vs Adaptiv
   assert.ok(mdReport.includes('Fixed Baseline') && mdReport.includes('Simulation Limitations Disclosure'));
   assert.ok(csvReport.includes('Avg Wait Time (min)') && csvReport.includes('Station Code'));
 });
+
+test('zero demand and extreme high demand edge cases preserve numeric and capacity invariants', () => {
+  const zeroState: SimulationState = {
+    simTimeMin: 2 * 60,
+    tickCount: 0,
+    demandMultiplier: 0,
+    demandPeriod: 'off_peak',
+    transferIntensity: 0.5,
+    seed: 101,
+    totalPassengersTransported: 0,
+    lines: INITIAL_LINES.map((l) => ({ ...l })),
+    stations: INITIAL_STATIONS.map((s) => ({
+      ...s,
+      currentWaitingPassengers: 0,
+      infrastructure: { ...s.infrastructure },
+    })),
+    connections: INITIAL_CONNECTIONS.map((c) => ({ ...c, operationalState: 'active' })),
+    trains: createInitialTrains(INITIAL_LINES).map((t) => ({ ...t, passengerLoad: 0 })),
+    disruptions: [],
+    appliedStrategyIds: [],
+  };
+
+  const afterZero = advanceSimulationByInterval(zeroState, 10, 0.5);
+  assert.equal(afterZero.metrics.totalPassengersWaiting, 0);
+  assert.equal(afterZero.metrics.totalPassengersOnboard, 0);
+  assert.ok(Number.isFinite(afterZero.metrics.avgWaitTimeMin));
+  assert.ok(Number.isFinite(afterZero.metrics.networkLoadPct));
+  assert.ok(Number.isFinite(afterZero.metrics.onTimePerformancePct));
+
+  const extremeState: SimulationState = {
+    ...zeroState,
+    demandMultiplier: 2.5,
+    demandPeriod: 'morning_peak',
+    transferIntensity: 1.6,
+    stations: INITIAL_STATIONS.map((s) => ({
+      ...s,
+      currentWaitingPassengers: Math.round(s.concourseCapacity * 0.95),
+      infrastructure: { ...s.infrastructure },
+    })),
+    trains: createInitialTrains(INITIAL_LINES),
+  };
+
+  const afterExtreme = advanceSimulationByInterval(extremeState, 20, 0.5);
+  for (const st of afterExtreme.nextState.stations) {
+    assert.ok(st.currentWaitingPassengers >= 0);
+    assert.ok(
+      st.currentWaitingPassengers <= Math.round(st.concourseCapacity * 1.15),
+      `Station ${st.id} exceeded concourse cap`
+    );
+    assert.ok(Number.isFinite(st.currentWaitingPassengers));
+  }
+  for (const tr of afterExtreme.nextState.trains) {
+    assert.ok(tr.passengerLoad >= 0 && tr.passengerLoad <= tr.capacity);
+    assert.ok(Number.isFinite(tr.speedKmh) && Number.isFinite(tr.delaySec));
+  }
+  assert.ok(Number.isFinite(afterExtreme.metrics.avgWaitTimeMin));
+  assert.ok(Number.isFinite(afterExtreme.metrics.throughputPerHour));
+});
+
+test('out-of-service trains do not ghost-hold live trains and line breakdown matches global OTP', () => {
+  const baseTrains = createInitialTrains(INITIAL_LINES);
+  const lead = baseTrains.find((t) => t.lineId === 'L1' && t.direction === 1)!;
+  const follower = baseTrains.find((t) => t.lineId === 'L1' && t.id !== lead.id && t.direction === 1)!;
+
+  const customTrains = baseTrains.map((t) => {
+    if (t.id === lead.id) {
+      return {
+        ...t,
+        status: 'out_of_service' as const,
+        currentSegmentIndex: 1,
+        progressAlongSegment: 0.45,
+        speedKmh: 0,
+        passengerLoad: 0,
+        delaySec: 900,
+      };
+    }
+    if (t.id === follower.id) {
+      return {
+        ...t,
+        status: 'running' as const,
+        currentSegmentIndex: 1,
+        progressAlongSegment: 0.25, // 0.20 behind the out-of-service lead
+        delaySec: 0,
+        dwellRemainingSec: 0,
+      };
+    }
+    return t;
+  });
+
+  const state: SimulationState = {
+    simTimeMin: 9 * 60,
+    tickCount: 0,
+    demandMultiplier: 1.0,
+    demandPeriod: 'morning_peak',
+    transferIntensity: 1.0,
+    seed: 555,
+    totalPassengersTransported: 0,
+    lines: INITIAL_LINES.map((l) => ({ ...l })),
+    stations: INITIAL_STATIONS.map((s) => ({ ...s, infrastructure: { ...s.infrastructure } })),
+    connections: INITIAL_CONNECTIONS.map((c) => ({ ...c, operationalState: 'active' })),
+    trains: customTrains,
+    disruptions: [],
+    appliedStrategyIds: [],
+  };
+
+  const stepped = stepSimulation(state, 0.5);
+  const nextFollower = stepped.nextState.trains.find((t) => t.id === follower.id)!;
+  assert.notEqual(nextFollower.status, 'held', 'Out-of-service train must not ghost-hold live train');
+  assert.ok(nextFollower.speedKmh > 25, `Follower speed should be nominal, got ${nextFollower.speedKmh}`);
+
+  // Verify line breakdown OTP matches global OTP weighted across operational trains
+  const breakdown = computeLinePerformanceBreakdown(
+    stepped.nextState.lines,
+    stepped.nextState.stations,
+    stepped.nextState.trains
+  );
+  const opTrains = stepped.nextState.trains.filter((t) => t.status !== 'out_of_service');
+  const weightedOnTime =
+    breakdown.reduce((sum, line) => {
+      const count = opTrains.filter((t) => t.lineId === line.lineId).length;
+      return sum + (line.onTimePct / 100) * count;
+    }, 0) / opTrains.length;
+  const weightedPct = Math.round(weightedOnTime * 1000) / 10;
+  assert.ok(
+    Math.abs(weightedPct - stepped.metrics.onTimePerformancePct) <= 0.2,
+    `Line breakdown weighted OTP (${weightedPct}%) must align with global OTP (${stepped.metrics.onTimePerformancePct}%)`
+  );
+});
+
+test('invalid disruption target is handled safely and symmetric comparison yields zero delta when no strategies applied', () => {
+  const cascade = simulateDisruptionCascade(
+    {
+      targetType: 'station',
+      targetId: 'ST-DOES-NOT-EXIST',
+      failureMode: 'signal_fault',
+      severity: 2,
+      durationMin: 30,
+    },
+    INITIAL_STATIONS,
+    INITIAL_CONNECTIONS,
+    INITIAL_LINES
+  );
+  assert.ok(Number.isFinite(cascade.maxStationDelayMin));
+  assert.equal(cascade.stationImpacts.length, 0);
+  assert.equal(cascade.affectedStationsCount, 0);
+
+  const baseState: SimulationState = {
+    simTimeMin: 8 * 60 + 15,
+    tickCount: 0,
+    demandMultiplier: 1.35,
+    demandPeriod: 'morning_peak',
+    transferIntensity: 1.15,
+    seed: 202604,
+    totalPassengersTransported: 0,
+    lines: INITIAL_LINES.map((l) => ({ ...l })),
+    stations: INITIAL_STATIONS.map((s) => ({ ...s, infrastructure: { ...s.infrastructure } })),
+    connections: INITIAL_CONNECTIONS.map((c) => ({ ...c, operationalState: 'active' })),
+    trains: createInitialTrains(INITIAL_LINES),
+    disruptions: [],
+    appliedStrategyIds: [],
+  };
+
+  // Passing an explicit empty strategy list must produce identical Baseline and Adaptive summaries
+  const neutralCmp = runBaselineVsAdaptiveComparison(baseState, WHAT_IF_PRESETS[5], []);
+  assert.deepEqual(
+    {
+      avgWaitTimeMin: neutralCmp.adaptive.avgWaitTimeMin,
+      maxStationQueuePax: neutralCmp.adaptive.maxStationQueuePax,
+      avgStationCrowdingPct: neutralCmp.adaptive.avgStationCrowdingPct,
+      throughputPaxPerHour: neutralCmp.adaptive.throughputPaxPerHour,
+      serviceRecoveryTimeMin: neutralCmp.adaptive.serviceRecoveryTimeMin,
+    },
+    {
+      avgWaitTimeMin: neutralCmp.baseline.avgWaitTimeMin,
+      maxStationQueuePax: neutralCmp.baseline.maxStationQueuePax,
+      avgStationCrowdingPct: neutralCmp.baseline.avgStationCrowdingPct,
+      throughputPaxPerHour: neutralCmp.baseline.throughputPaxPerHour,
+      serviceRecoveryTimeMin: neutralCmp.baseline.serviceRecoveryTimeMin,
+    }
+  );
+  assert.equal(neutralCmp.improvements.waitTimeChangePct, 0);
+  assert.equal(neutralCmp.improvements.avgCrowdingChangePct, 0);
+  assert.equal(neutralCmp.improvements.recoveryTimeChangePct, 0);
+
+  // Zero-demand What-If scenario cleanly sets queues to zero without NaN
+  const zeroWhatIf = runBaselineVsAdaptiveComparison(baseState, {
+    ...WHAT_IF_PRESETS[0],
+    demandMultiplier: 0,
+    surgeStationIds: [],
+    disruptions: [],
+  });
+  assert.equal(zeroWhatIf.baseline.maxStationQueuePax, 0);
+  assert.equal(zeroWhatIf.adaptive.maxStationQueuePax, 0);
+  assert.ok(Number.isFinite(zeroWhatIf.baseline.avgWaitTimeMin));
+  assert.ok(Number.isFinite(zeroWhatIf.adaptive.avgWaitTimeMin));
+});
+
 
 

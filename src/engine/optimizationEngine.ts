@@ -572,13 +572,18 @@ function applyWhatIfDisturbances(
     meteringActive: false,
     shuttleReliefActive: false,
     routeDiversionActive: false,
-    currentWaitingPassengers: Math.min(
-      Math.round(s.concourseCapacity * 1.05),
-      Math.round(
-        s.currentWaitingPassengers *
-          (surgeSet.has(s.id) ? Math.max(1.25, config.demandMultiplier * 0.92) : Math.max(0.85, config.demandMultiplier * 0.72))
-      )
-    ),
+    currentWaitingPassengers:
+      config.demandMultiplier === 0
+        ? 0
+        : Math.min(
+            Math.round(s.concourseCapacity * 1.05),
+            Math.round(
+              s.currentWaitingPassengers *
+                (surgeSet.has(s.id)
+                  ? Math.max(1.25, config.demandMultiplier * 0.92)
+                  : Math.max(0.85, config.demandMultiplier * 0.72))
+            )
+          ),
   }));
 
   // Apply train unavailability cleanly without breaking fleet invariants (keep at least 1 consist per line)
@@ -729,12 +734,21 @@ function executeDeterministicRollout(
     }
   }
 
-  // If network did not hit nominal thresholds within horizon, estimate remaining bleed-off deterministically
+  // If network did not hit nominal thresholds within horizon, estimate remaining bleed-off symmetrically from active fleet & headway
   const finalCrowding = crowdSum / totalSteps;
   const lastSnap = snapshotsByMin[snapshotsByMin.length - 1];
   if (!recoveredAfterPeak) {
     const excessPct = Math.max(0, lastSnap.crowdingPct - 65);
-    recoveryMinute = Math.round(durationMin + excessPct * (mode === 'adaptive' ? 0.35 : 0.72));
+    const activeTrainsNow = working.trains.filter((t) => t.status !== 'out_of_service').length;
+    const totalCapNow = working.stations.reduce((sum, s) => sum + s.platformCapacity, 0);
+    const avgHeadwayNow =
+      working.lines.reduce((sum, l) => sum + Math.max(2.4, l.headwayMin), 0) /
+      Math.max(1, working.lines.length);
+    const clearanceRatePctPerMin = Math.max(
+      0.8,
+      (activeTrainsNow / Math.max(1, avgHeadwayNow)) * (120 / Math.max(500, totalCapNow / 10))
+    );
+    recoveryMinute = Math.round(durationMin + excessPct / clearanceRatePctPerMin);
   }
 
   const finalOverloaded = working.stations.filter(
@@ -822,7 +836,7 @@ export function runBaselineVsAdaptiveComparison(
   let feasibleCandidateCount = 0;
   let bestAdaptiveTrace: RolloutTrace | null = null;
 
-  if (customStrategyIds && customStrategyIds.length > 0) {
+  if (customStrategyIds !== undefined) {
     selectedStrategies = feasibleSingles.filter((s) => customStrategyIds.includes(s.id));
     candidateCountEvaluated = 1;
     feasibleCandidateCount = selectedStrategies.length > 0 ? 1 : 0;

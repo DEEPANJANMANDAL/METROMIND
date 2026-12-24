@@ -42,13 +42,101 @@ function clampNum(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n));
 }
 
+export function sanitizeLocalScenarios(parsed: unknown): SimulationScenario[] {
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) && typeof item === 'object' && typeof (item as Record<string, unknown>).id === 'string' && typeof (item as Record<string, unknown>).name === 'string'
+    )
+    .slice(0, 30)
+    .map((item) => ({
+      id: sanitizeId(String(item.id)),
+      name: clampStr(String(item.name), 100) || 'Custom Scenario',
+      description: clampStr(String(item.description ?? ''), 400),
+      presetKey: clampStr(String(item.presetKey ?? 'custom'), 64) || 'custom',
+      isBuiltIn: false,
+      demandMultiplier: clampNum(Number(item.demandMultiplier ?? 1), 0, 2.5),
+      demandPeriod:
+        item.demandPeriod === 'morning_peak' ||
+        item.demandPeriod === 'afternoon' ||
+        item.demandPeriod === 'evening_peak' ||
+        item.demandPeriod === 'off_peak'
+          ? item.demandPeriod
+          : undefined,
+      transferIntensity:
+        item.transferIntensity !== undefined
+          ? clampNum(Number(item.transferIntensity), 0.5, 1.6)
+          : undefined,
+      seed: item.seed !== undefined ? Math.max(1, Math.floor(Number(item.seed) || 202604)) : undefined,
+      startHour: clampNum(Number(item.startHour ?? 8.25), 0, 24),
+      inactiveConnectionIds: Array.isArray(item.inactiveConnectionIds)
+        ? item.inactiveConnectionIds.filter((c): c is string => typeof c === 'string')
+        : undefined,
+      createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
+      updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : new Date().toISOString(),
+      appliedStrategyIds: Array.isArray(item.appliedStrategyIds)
+        ? item.appliedStrategyIds.filter((s): s is string => typeof s === 'string').slice(0, 12)
+        : [],
+      lastMetrics:
+        item.lastMetrics && typeof item.lastMetrics === 'object'
+          ? {
+              avgWaitTimeMin: clampNum(Number((item.lastMetrics as Record<string, unknown>).avgWaitTimeMin ?? 0), 0, 180),
+              networkLoadPct: clampNum(Number((item.lastMetrics as Record<string, unknown>).networkLoadPct ?? 0), 0, 300),
+              onTimePerformancePct: clampNum(Number((item.lastMetrics as Record<string, unknown>).onTimePerformancePct ?? 100), 0, 100),
+              highRiskAssetsCount: clampNum(Number((item.lastMetrics as Record<string, unknown>).highRiskAssetsCount ?? 0), 0, 100),
+            }
+          : undefined,
+    }));
+}
+
+export function sanitizeLocalReports(parsed: unknown): OptimizationReport[] {
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) && typeof item === 'object' && typeof (item as Record<string, unknown>).id === 'string' && typeof (item as Record<string, unknown>).title === 'string'
+    )
+    .slice(0, 30)
+    .map((item) => ({
+      id: sanitizeId(String(item.id)),
+      scenarioId: sanitizeId(String(item.scenarioId ?? 'custom')),
+      scenarioName: clampStr(String(item.scenarioName ?? 'Simulation Scenario'), 100),
+      title: clampStr(String(item.title), 120) || 'Optimization Report',
+      createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
+      baselineWaitMin: clampNum(Number(item.baselineWaitMin ?? 0), 0, 180),
+      optimizedWaitMin: clampNum(Number(item.optimizedWaitMin ?? 0), 0, 180),
+      baselineLoadPct: clampNum(Number(item.baselineLoadPct ?? 0), 0, 300),
+      optimizedLoadPct: clampNum(Number(item.optimizedLoadPct ?? 0), 0, 300),
+      crowdingReductionPct: clampNum(Number(item.crowdingReductionPct ?? 0), -100, 100),
+      appliedStrategies: Array.isArray(item.appliedStrategies)
+        ? item.appliedStrategies.filter((s): s is string => typeof s === 'string').slice(0, 12)
+        : [],
+      aiBriefing: typeof item.aiBriefing === 'string' ? clampStr(item.aiBriefing, 2000) : undefined,
+    }));
+}
+
+export function sanitizeLocalSettings(parsed: unknown): OperatorSettings {
+  if (!parsed || typeof parsed !== 'object') return INITIAL_OPERATOR_SETTINGS;
+  const d = parsed as Record<string, unknown>;
+  return {
+    operatorName: clampStr(String(d.operatorName ?? INITIAL_OPERATOR_SETTINGS.operatorName), 80) || INITIAL_OPERATOR_SETTINGS.operatorName,
+    roleTitle: clampStr(String(d.roleTitle ?? INITIAL_OPERATOR_SETTINGS.roleTitle), 80) || INITIAL_OPERATOR_SETTINGS.roleTitle,
+    controlCenter: clampStr(String(d.controlCenter ?? INITIAL_OPERATOR_SETTINGS.controlCenter), 100) || INITIAL_OPERATOR_SETTINGS.controlCenter,
+    speedUnit: d.speedUnit === 'mph' ? 'mph' : 'km/h',
+    timeFormat: d.timeFormat === '12h' ? '12h' : '24h',
+    crowdingThresholdPct: clampNum(Number(d.crowdingThresholdPct ?? INITIAL_OPERATOR_SETTINGS.crowdingThresholdPct), 40, 100),
+    riskAlertThresholdPct: clampNum(Number(d.riskAlertThresholdPct ?? INITIAL_OPERATOR_SETTINGS.riskAlertThresholdPct), 20, 100),
+    autoRecommendStrategies: Boolean(d.autoRecommendStrategies ?? INITIAL_OPERATOR_SETTINGS.autoRecommendStrategies),
+  };
+}
+
 // Local storage helpers (always available for offline / guest session)
 export function loadLocalScenarios(): SimulationScenario[] {
   try {
     const raw = localStorage.getItem(LOCAL_SCENARIOS_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return sanitizeLocalScenarios(JSON.parse(raw));
   } catch {
     return [];
   }
@@ -66,8 +154,7 @@ export function loadLocalReports(): OptimizationReport[] {
   try {
     const raw = localStorage.getItem(LOCAL_REPORTS_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return sanitizeLocalReports(JSON.parse(raw));
   } catch {
     return [];
   }
@@ -85,7 +172,7 @@ export function loadLocalSettings(): OperatorSettings {
   try {
     const raw = localStorage.getItem(LOCAL_SETTINGS_KEY);
     if (!raw) return INITIAL_OPERATOR_SETTINGS;
-    return { ...INITIAL_OPERATOR_SETTINGS, ...JSON.parse(raw) };
+    return sanitizeLocalSettings(JSON.parse(raw));
   } catch {
     return INITIAL_OPERATOR_SETTINGS;
   }

@@ -65,14 +65,18 @@ export function computeLinePerformanceBreakdown(
   const stationMap = new Map(stations.map((s) => [s.id, s]));
 
   return lines.map((line) => {
-    const lineTrains = trains.filter((t) => t.lineId === line.id);
+    const lineTrains = trains.filter(
+      (t) => t.lineId === line.id && t.status !== 'out_of_service'
+    );
     const avgDelaySec = Math.round(
       lineTrains.reduce((s, t) => s + t.delaySec, 0) / Math.max(1, lineTrains.length)
     );
-    const onTimeCount = lineTrains.filter((t) => t.delaySec <= 90).length;
+    const onTimeCount = lineTrains.filter(
+      (t) => t.delaySec <= 90 && t.status !== 'held'
+    ).length;
     const onTimePct = Math.round((onTimeCount / Math.max(1, lineTrains.length)) * 1000) / 10;
     const avgTrainLoadPct = Math.round(
-      (lineTrains.reduce((s, t) => s + t.passengerLoad / t.capacity, 0) /
+      (lineTrains.reduce((s, t) => s + t.passengerLoad / Math.max(1, t.capacity), 0) /
         Math.max(1, lineTrains.length)) *
         100
     );

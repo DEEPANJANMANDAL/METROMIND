@@ -175,8 +175,8 @@ export const PassengerFlowView: React.FC = () => {
             <input
               id="demand-slider"
               type="range"
-              min={0.5}
-              max={2.0}
+              min={0}
+              max={2.5}
               step={0.05}
               value={demandMultiplier}
               onChange={(e) => setDemandMultiplier(Number(e.target.value))}

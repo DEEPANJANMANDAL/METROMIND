@@ -6,7 +6,8 @@ export type NavigationModule =
   | 'disruptions'
   | 'optimization'
   | 'analytics'
-  | 'reports';
+  | 'reports'
+  | 'demo';
 
 export type AssetStatus = 'nominal' | 'elevated' | 'high' | 'critical' | 'unavailable';
 

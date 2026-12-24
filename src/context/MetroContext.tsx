@@ -437,8 +437,8 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const logActivity = useCallback(
-    (category: ActivityLogEntry['category'], message: string) => {
-      const timeLabel = metrics.timeLabel;
+    (category: ActivityLogEntry['category'], message: string, timeLabelOverride?: string) => {
+      const timeLabel = timeLabelOverride ?? metrics.timeLabel;
       const entry: ActivityLogEntry = {
         id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         timeLabel,
@@ -453,6 +453,7 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const stepOnce = useCallback(() => {
     setHasStarted(true);
     const result = stepSimulation(simStateRef.current, 0.5);
+    simStateRef.current = result.nextState;
     setSimState(result.nextState);
     setMetrics(result.metrics);
     setPredictions(result.predictions);
@@ -479,6 +480,7 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (minutes: number) => {
       setHasStarted(true);
       const result = advanceSimulationByInterval(simStateRef.current, minutes, 0.5);
+      simStateRef.current = result.nextState;
       setSimState(result.nextState);
       setMetrics(result.metrics);
       setPredictions(result.predictions);
@@ -486,7 +488,8 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setHistory((prev) => [...prev, ...result.historyPoints].slice(-40));
       logActivity(
         'simulation',
-        `Advanced simulation by +${minutes < 1 ? `${Math.round(minutes * 60)}s` : `${minutes}m`} to ${result.metrics.timeLabel}.`
+        `Advanced simulation by +${minutes < 1 ? `${Math.round(minutes * 60)}s` : `${minutes}m`} to ${result.metrics.timeLabel}.`,
+        result.metrics.timeLabel
       );
     },
     [mergeAlerts, logActivity]
@@ -504,6 +507,7 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const applyScenarioState = useCallback(
     (scenario: SimulationScenario) => {
       const r1 = warmUpSimulation(scenario, 8);
+      simStateRef.current = r1.nextState;
       setSimState(r1.nextState);
       setMetrics(r1.metrics);
       setPredictions(r1.predictions);
@@ -512,6 +516,7 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setAiBriefing(null);
       setAiError(null);
       setHasStarted(false);
+      return r1.metrics.timeLabel;
     },
     [mergeAlerts]
   );
@@ -521,21 +526,28 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const target = scenarios.find((s) => s.id === scenarioId) ?? BUILTIN_SCENARIOS[0];
       setActiveScenarioId(target.id);
       setIsRunningState(false);
-      applyScenarioState(target);
-      logActivity('scenario', `Loaded scenario "${target.name}" (${target.demandMultiplier.toFixed(2)}x demand).`);
+      const nextTime = applyScenarioState(target);
+      logActivity(
+        'scenario',
+        `Loaded scenario "${target.name}" (${target.demandMultiplier.toFixed(2)}x demand).`,
+        nextTime
+      );
     },
     [scenarios, applyScenarioState, logActivity]
   );
 
   const resetSimulation = useCallback(() => {
     setIsRunningState(false);
-    applyScenarioState(activeScenario);
-    logActivity('simulation', `Reset simulation to initial "${activeScenario.name}" baseline.`);
+    const nextTime = applyScenarioState(activeScenario);
+    logActivity('simulation', `Reset simulation to initial "${activeScenario.name}" baseline.`, nextTime);
   }, [activeScenario, applyScenarioState, logActivity]);
 
   const setDemandMultiplier = useCallback((val: number) => {
-    const clamped = Math.max(0.4, Math.min(2.2, Math.round(val * 100) / 100));
-    setSimState((prev) => ({ ...prev, demandMultiplier: clamped }));
+    const safeVal = Number.isFinite(val) ? val : 1;
+    const clamped = Math.max(0, Math.min(2.5, Math.round(safeVal * 100) / 100));
+    const nextState = { ...simStateRef.current, demandMultiplier: clamped };
+    simStateRef.current = nextState;
+    setSimState(nextState);
   }, []);
 
   const setDemandPeriod = useCallback((period: DemandPeriod) => {
@@ -548,6 +560,7 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       simTimeMin: Math.round(cfg.defaultHour * 60),
     };
     const res = stepSimulation(baseState, 0.25);
+    simStateRef.current = res.nextState;
     setSimState(res.nextState);
     setMetrics(res.metrics);
     setPredictions(res.predictions);
@@ -555,13 +568,18 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [mergeAlerts]);
 
   const setTransferIntensity = useCallback((val: number) => {
-    const clamped = Math.max(0.5, Math.min(1.6, Math.round(val * 100) / 100));
-    setSimState((prev) => ({ ...prev, transferIntensity: clamped }));
+    const safeVal = Number.isFinite(val) ? val : 1;
+    const clamped = Math.max(0.5, Math.min(1.6, Math.round(safeVal * 100) / 100));
+    const nextState = { ...simStateRef.current, transferIntensity: clamped };
+    simStateRef.current = nextState;
+    setSimState(nextState);
   }, []);
 
   const setScenarioSeed = useCallback((seed: number) => {
-    const safeSeed = Math.max(1, Math.floor(seed));
-    setSimState((prev) => ({ ...prev, seed: safeSeed }));
+    const safeSeed = Math.max(1, Math.floor(Number.isFinite(seed) ? seed : 202604));
+    const nextState = { ...simStateRef.current, seed: safeSeed };
+    simStateRef.current = nextState;
+    setSimState(nextState);
   }, []);
 
   const strategies = useMemo(
@@ -621,13 +639,15 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         appliedStrategyIds: nextApplied,
       };
       const stepRes = stepSimulation(updatedBase, 0.25);
+      simStateRef.current = stepRes.nextState;
       setSimState(stepRes.nextState);
       setMetrics(stepRes.metrics);
       setPredictions(stepRes.predictions);
       mergeAlerts(stepRes.alerts);
       logActivity(
         'optimization',
-        `${enable ? 'Applied' : 'Reverted'} strategy "${target.title}".`
+        `${enable ? 'Applied' : 'Reverted'} strategy "${target.title}".`,
+        stepRes.metrics.timeLabel
       );
     },
     [strategies, mergeAlerts, logActivity]
@@ -651,12 +671,13 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     workingState.appliedStrategyIds = Array.from(nextApplied);
     const stepRes = stepSimulation(workingState, 0.25);
+    simStateRef.current = stepRes.nextState;
     setSimState(stepRes.nextState);
     setMetrics(stepRes.metrics);
     setPredictions(stepRes.predictions);
     mergeAlerts(stepRes.alerts);
     if (addedCount > 0) {
-      logActivity('optimization', `Applied top ${addedCount} adaptive optimization strategies.`);
+      logActivity('optimization', `Applied top ${addedCount} adaptive optimization strategies.`, stepRes.metrics.timeLabel);
     }
   }, [strategies, mergeAlerts, logActivity]);
 
@@ -679,12 +700,13 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       workingState.appliedStrategyIds = Array.from(nextApplied);
       const stepRes = stepSimulation(workingState, 0.25);
+      simStateRef.current = stepRes.nextState;
       setSimState(stepRes.nextState);
       setMetrics(stepRes.metrics);
       setPredictions(stepRes.predictions);
       mergeAlerts(stepRes.alerts);
       if (addedCount > 0) {
-        logActivity('optimization', `Deployed What-If adaptive portfolio (${addedCount} new strategies).`);
+        logActivity('optimization', `Deployed What-If adaptive portfolio (${addedCount} new strategies).`, stepRes.metrics.timeLabel);
       }
     },
     [strategies, mergeAlerts, logActivity]
@@ -799,12 +821,13 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       };
 
       const stepRes = stepSimulation(nextBase, 0.5);
+      simStateRef.current = stepRes.nextState;
       setSimState(stepRes.nextState);
       setMetrics(stepRes.metrics);
       setPredictions(stepRes.predictions);
       mergeAlerts(stepRes.alerts);
       runCascadeAnalysis(input);
-      logActivity('disruption', `Injected Sev ${input.severity} ${penalties.label} at ${targetName}.`);
+      logActivity('disruption', `Injected Sev ${input.severity} ${penalties.label} at ${targetName}.`, stepRes.metrics.timeLabel);
     },
     [mergeAlerts, runCascadeAnalysis, logActivity]
   );
@@ -819,12 +842,13 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ),
       };
       const stepRes = stepSimulation(nextBase, 0.25);
+      simStateRef.current = stepRes.nextState;
       setSimState(stepRes.nextState);
       setMetrics(stepRes.metrics);
       setPredictions(stepRes.predictions);
       mergeAlerts(stepRes.alerts);
       if (target) {
-        logActivity('disruption', `Resolved active incident "${target.title}".`);
+        logActivity('disruption', `Resolved active incident "${target.title}".`, stepRes.metrics.timeLabel);
       }
     },
     [mergeAlerts, logActivity]
@@ -846,6 +870,7 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ),
       };
       const stepRes = stepSimulation(nextBase, 0.25);
+      simStateRef.current = stepRes.nextState;
       setSimState(stepRes.nextState);
       setMetrics(stepRes.metrics);
       setPredictions(stepRes.predictions);
@@ -853,7 +878,8 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (conn) {
         logActivity(
           'disruption',
-          `${willClose ? 'Closed' : 'Reopened'} corridor segment ${conn.code}.`
+          `${willClose ? 'Closed' : 'Reopened'} corridor segment ${conn.code}.`,
+          stepRes.metrics.timeLabel
         );
       }
     },
@@ -925,21 +951,29 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         .filter((s) => simStateRef.current.appliedStrategyIds.includes(s.id))
         .map((s) => s.title);
 
+      // Strictly derive comparison metrics from actual What-If simulation output (never fabricated multipliers)
+      const cmp = whatIfResult;
+      const baselineWaitMin = cmp ? cmp.baseline.avgWaitTimeMin : metrics.baselineWaitTimeMin;
+      const optimizedWaitMin = cmp ? cmp.adaptive.avgWaitTimeMin : metrics.avgWaitTimeMin;
+      const baselineLoadPct = cmp ? cmp.baseline.avgStationCrowdingPct : metrics.networkLoadPct;
+      const optimizedLoadPct = cmp ? cmp.adaptive.avgStationCrowdingPct : metrics.networkLoadPct;
+      const crowdingReductionPct = cmp ? cmp.improvements.avgCrowdingChangePct : 0;
+
       const report: OptimizationReport = {
         id: `rep_${Date.now()}`,
         scenarioId: activeScenario.id,
-        scenarioName: activeScenario.name,
+        scenarioName: cmp ? `${activeScenario.name} (${cmp.scenario.label})` : activeScenario.name,
         title: title.trim() || `${activeScenario.name} — Optimization Run`,
         createdAt: new Date().toISOString(),
-        baselineWaitMin: metrics.baselineWaitTimeMin,
-        optimizedWaitMin: metrics.avgWaitTimeMin,
-        baselineLoadPct: Math.round((metrics.networkLoadPct * 1.14) * 10) / 10,
-        optimizedLoadPct: metrics.networkLoadPct,
-        crowdingReductionPct:
+        baselineWaitMin,
+        optimizedWaitMin,
+        baselineLoadPct,
+        optimizedLoadPct,
+        crowdingReductionPct,
+        appliedStrategies:
           appliedTitles.length > 0
-            ? Math.min(42, Math.round(appliedTitles.length * 11.5))
-            : 0,
-        appliedStrategies: appliedTitles,
+            ? appliedTitles
+            : cmp?.selectedStrategies.map((s) => s.title) ?? [],
         aiBriefing: aiBriefing?.executiveSummary,
       };
 
@@ -952,7 +986,7 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       return report;
     },
-    [strategies, activeScenario, metrics, aiBriefing, reports, user]
+    [strategies, whatIfResult, activeScenario, metrics, aiBriefing, reports, user]
   );
 
   const markAllAlertsRead = useCallback(() => {
@@ -1051,11 +1085,21 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || `AI service returned status ${res.status}`);
+      let data: Record<string, unknown> = {};
+      const contentType = res.headers.get('content-type') ?? '';
+      if (contentType.includes('application/json')) {
+        try {
+          data = (await res.json()) as Record<string, unknown>;
+        } catch {
+          throw new Error('AI service returned an unreadable response. Simulation data remains intact.');
+        }
+      } else if (!res.ok) {
+        throw new Error(`AI service is currently unavailable (HTTP ${res.status}).`);
       }
-      setAiBriefing(data as AiOperationalBriefing);
+      if (!res.ok) {
+        throw new Error(String(data.error || `AI service returned status ${res.status}`));
+      }
+      setAiBriefing(data as unknown as AiOperationalBriefing);
     } catch (err) {
       setAiError(err instanceof Error ? err.message : 'Unable to reach AI advisor service.');
     } finally {
@@ -1190,7 +1234,15 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             },
           }),
         });
-        const data = await res.json();
+        let data: Record<string, unknown> = {};
+        const contentType = res.headers.get('content-type') ?? '';
+        if (contentType.includes('application/json')) {
+          try {
+            data = (await res.json()) as Record<string, unknown>;
+          } catch {
+            data = { error: 'Received an unreadable AI response. Showing verified calculated facts only.' };
+          }
+        }
         if (!res.ok) {
           setCopilotExchanges((prev) =>
             prev.map((ex) =>
@@ -1198,7 +1250,7 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 ? {
                     ...ex,
                     aiStatus: res.status === 503 ? 'unavailable' : 'error',
-                    aiNotice: data.error || `AI endpoint returned HTTP ${res.status}`,
+                    aiNotice: String(data.error || `AI endpoint returned HTTP ${res.status}`),
                   }
                 : ex
             )
@@ -1212,8 +1264,8 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               ? {
                   ...ex,
                   aiStatus: 'ready',
-                  aiExplanation: data.explanation ?? null,
-                  aiActionPlan: Array.isArray(data.recommendedSteps) ? data.recommendedSteps : [],
+                  aiExplanation: typeof data.explanation === 'string' ? data.explanation : null,
+                  aiActionPlan: Array.isArray(data.recommendedSteps) ? data.recommendedSteps.map(String) : [],
                 }
               : ex
           )

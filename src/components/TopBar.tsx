@@ -11,6 +11,7 @@ import {
 import { useMetro } from '../context/MetroContext';
 import { useUiFeedback } from '../context/UiFeedbackContext';
 import { formatSimClock } from '../engine/simulationEngine';
+import operatorAvatar from '../assets/images/operator_avatar_1798068140628.jpg';
 
 const MODULE_TITLES: Record<string, { full: string; compact: string }> = {
   overview: { full: 'Executive Operations Dashboard', compact: 'Overview' },
@@ -21,6 +22,7 @@ const MODULE_TITLES: Record<string, { full: string; compact: string }> = {
   optimization: { full: 'Adaptive Service Optimization Engine', compact: 'Optimize' },
   analytics: { full: 'Performance Comparison & Analytics', compact: 'Analytics' },
   reports: { full: 'Scenario Management & History', compact: 'Scenarios' },
+  demo: { full: 'Guided Demo & System Architecture', compact: 'Demo' },
 };
 
 export const TopBar: React.FC = () => {
@@ -226,7 +228,7 @@ export const TopBar: React.FC = () => {
           className="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-lg bg-[#0F172A] border border-slate-800 hover:border-slate-700 transition-colors shrink-0"
         >
           <img
-            src="/src/assets/images/operator_avatar_1798068140628.jpg"
+            src={operatorAvatar}
             alt="Operator avatar"
             referrerPolicy="no-referrer"
             className="w-7 h-7 rounded-md object-cover bg-slate-800"

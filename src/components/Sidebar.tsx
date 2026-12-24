@@ -4,6 +4,7 @@ import {
   BarChart3,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Cpu,
   FileSpreadsheet,
   LayoutDashboard,
@@ -29,6 +30,7 @@ const NAV_ITEMS: {
   { id: 'optimization', label: 'Optimization', Icon: SlidersHorizontal },
   { id: 'analytics', label: 'Analytics', Icon: BarChart3 },
   { id: 'reports', label: 'Reports & Scenarios', Icon: FileSpreadsheet },
+  { id: 'demo', label: 'Demo & Architecture', Icon: Compass },
 ];
 
 export const Sidebar: React.FC = () => {
