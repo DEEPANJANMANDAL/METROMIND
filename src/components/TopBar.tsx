@@ -9,6 +9,7 @@ import {
   UserCircle2,
 } from 'lucide-react';
 import { useMetro } from '../context/MetroContext';
+import { useUiFeedback } from '../context/UiFeedbackContext';
 import { formatSimClock } from '../engine/simulationEngine';
 
 const MODULE_TITLES: Record<string, { full: string; compact: string }> = {
@@ -44,13 +45,45 @@ export const TopBar: React.FC = () => {
     user,
   } = useMetro();
 
+  const { notify, requestConfirm } = useUiFeedback();
   const [stepIntervalMin, setStepIntervalMin] = useState<number>(2);
   const formattedClock = formatSimClock(metrics.simTimeMin, settings.timeFormat);
   const titleObj = MODULE_TITLES[activeModule] ?? MODULE_TITLES.overview;
   const runLabel = isRunning ? 'Pause' : hasStarted ? 'Resume' : 'Start';
 
+  const handleScenarioChange = (id: string) => {
+    selectScenario(id);
+    const picked = scenarios.find((s) => s.id === id);
+    if (picked) {
+      notify('info', `Loaded scenario: ${picked.name}`, 'Simulation clock and KPIs reset to baseline.');
+    }
+  };
+
+  const handleAdvance = () => {
+    advanceByInterval(stepIntervalMin);
+    notify(
+      'info',
+      `Advanced +${stepIntervalMin < 1 ? '30s' : `${stepIntervalMin}m`}`,
+      'Passenger queues, trains, and risk indicators updated.'
+    );
+  };
+
+  const handleReset = () => {
+    requestConfirm({
+      title: 'Reset Active Simulation?',
+      description:
+        'This restores train positions, passenger queues, and cleared disruptions back to the initial warm-up baseline for the current scenario.',
+      confirmLabel: 'Reset Simulation',
+      tone: 'warning',
+      onConfirm: () => {
+        resetSimulation();
+        notify('success', 'Simulation reset to baseline');
+      },
+    });
+  };
+
   return (
-    <header className="sticky top-0 z-30 h-16 bg-[#0B1120]/95 backdrop-blur-sm border-b border-slate-800/90 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4">
+    <header className="sticky top-0 z-30 h-16 bg-[#0A1020]/95 backdrop-blur-md border-b border-slate-800/80 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4">
       {/* Left: Mobile menu + Module Title + Clock */}
       <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
         <button
@@ -87,8 +120,8 @@ export const TopBar: React.FC = () => {
           <select
             id="scenario-select"
             value={activeScenarioId}
-            onChange={(e) => selectScenario(e.target.value)}
-            className="h-9 px-2.5 rounded-lg bg-[#0F172A] border border-slate-700/80 text-xs font-medium text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 max-w-[195px]"
+            onChange={(e) => handleScenarioChange(e.target.value)}
+            className="h-9 px-2.5 rounded-lg bg-[#0F1729] border border-slate-700/80 text-xs font-medium text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 max-w-[195px] transition-colors"
           >
             {scenarios.map((sc) => (
               <option key={sc.id} value={sc.id}>
@@ -131,7 +164,7 @@ export const TopBar: React.FC = () => {
             </select>
             <button
               type="button"
-              onClick={() => advanceByInterval(stepIntervalMin)}
+              onClick={handleAdvance}
               title={`Advance simulation by ${stepIntervalMin < 1 ? '30 seconds' : `${stepIntervalMin} minutes`}`}
               aria-label="Advance simulation by selected interval"
               className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-slate-200 hover:text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
@@ -143,7 +176,7 @@ export const TopBar: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => advanceByInterval(stepIntervalMin)}
+            onClick={handleAdvance}
             aria-label="Step simulation forward"
             className="sm:hidden p-1.5 rounded-md text-slate-300 hover:text-white hover:bg-slate-800 transition-colors shrink-0"
           >
@@ -161,7 +194,7 @@ export const TopBar: React.FC = () => {
 
           <button
             type="button"
-            onClick={resetSimulation}
+            onClick={handleReset}
             title="Reset scenario"
             aria-label="Reset simulation"
             className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0"

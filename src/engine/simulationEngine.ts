@@ -1,6 +1,7 @@
 import {
   AlertNotification,
   AssetStatus,
+  CrowdingTier,
   DemandPeriod,
   DisruptionEvent,
   FailurePrediction,
@@ -10,6 +11,7 @@ import {
   SimulationHistoryPoint,
   SimulationMetrics,
   Station,
+  StationPassengerFlowMetric,
   Train,
 } from '../types/metro';
 import { evaluateAllFailurePredictions } from './predictiveEngine';
@@ -110,6 +112,8 @@ export function getTimeOfDayDemandFactor(simTimeMin: number): number {
   return Math.max(0.3, Math.round((0.68 + amPeak + pmPeak + eveningEvent + nightDip) * 100) / 100);
 }
 
+export const MIN_SAFE_HEADWAY_MIN = 2.2;
+
 export function applyStrategyEffectsToState(
   lines: MetroLine[],
   stations: Station[],
@@ -117,10 +121,39 @@ export function applyStrategyEffectsToState(
   enable: boolean
 ): { lines: MetroLine[]; stations: Station[] } {
   const nextLines = lines.map((l) => {
+    if (strategy.category === 'fleet_reallocation') {
+      if (l.id === strategy.targetLineId) {
+        const delta = enable ? 1 : 0;
+        const targetHeadway = enable
+          ? Math.max(MIN_SAFE_HEADWAY_MIN, Math.round((l.baseHeadwayMin - 0.85) * 10) / 10)
+          : l.baseHeadwayMin;
+        return {
+          ...l,
+          headwayMin: targetHeadway,
+          allocatedFleetDelta: delta,
+        };
+      }
+      if (strategy.sourceLineId && l.id === strategy.sourceLineId) {
+        // Respect fleet availability: donor line only adjusts headway slightly while keeping >= 2 active sets
+        const donorHeadway = enable
+          ? Math.round((l.baseHeadwayMin + 0.5) * 10) / 10
+          : l.baseHeadwayMin;
+        return {
+          ...l,
+          headwayMin: donorHeadway,
+          allocatedFleetDelta: enable ? -1 : 0,
+        };
+      }
+      return l;
+    }
+
     if (l.id !== strategy.targetLineId) return l;
     if (strategy.category === 'headway_compression') {
+      if (enable && l.fleetSpare <= 0) {
+        return l;
+      }
       const targetHeadway = enable
-        ? Math.max(2.6, Math.round((l.baseHeadwayMin - 1.1) * 10) / 10)
+        ? Math.max(MIN_SAFE_HEADWAY_MIN, Math.round((l.baseHeadwayMin - 1.1) * 10) / 10)
         : l.baseHeadwayMin;
       return { ...l, headwayMin: targetHeadway };
     }
@@ -137,13 +170,21 @@ export function applyStrategyEffectsToState(
   });
 
   const nextStations = stations.map((st) => {
-    if (strategy.category !== 'shuttle_metering') return st;
     if (!strategy.targetStationIds.includes(st.id)) return st;
-    return {
-      ...st,
-      meteringActive: enable,
-      shuttleReliefActive: enable,
-    };
+    if (strategy.category === 'shuttle_metering') {
+      return {
+        ...st,
+        meteringActive: enable,
+        shuttleReliefActive: enable,
+      };
+    }
+    if (strategy.category === 'route_diversion') {
+      return {
+        ...st,
+        routeDiversionActive: enable,
+      };
+    }
+    return st;
   });
 
   return { lines: nextLines, stations: nextStations };
@@ -275,6 +316,7 @@ export function stepSimulation(
   const stationArrivalRate = new Map<string, number>();
   const stationExitAccumulator = new Map<string, number>();
   const stationTransferAccumulator = new Map<string, number>();
+  const stationBoardingAccumulator = new Map<string, number>();
 
   const stationDraft = prev.stations.map((st) => {
     const dis = activeDisruptions.find(
@@ -282,6 +324,7 @@ export function stepSimulation(
     );
     const shuttleRelief = st.shuttleReliefActive ? 0.76 : 1.0;
     const meteringFactor = st.meteringActive ? 0.88 : 1.0;
+    const diversionFactor = st.routeDiversionActive ? 0.82 : 1.0;
     // Small deterministic ±4% stochastic ripple from scenario seed
     const ripple = 0.96 + rng() * 0.08;
     const arrivalRate =
@@ -290,6 +333,7 @@ export function stepSimulation(
       periodBlend *
       shuttleRelief *
       meteringFactor *
+      diversionFactor *
       ripple *
       (dis && dis.failureMode === 'crowd_surge' ? 1.35 : 1.0);
 
@@ -303,6 +347,7 @@ export function stepSimulation(
     stationArrivalRate.set(st.id, Math.round(arrivalRate * 10) / 10);
     stationExitAccumulator.set(st.id, 0);
     stationTransferAccumulator.set(st.id, 0);
+    stationBoardingAccumulator.set(st.id, 0);
 
     return {
       ...st,
@@ -316,6 +361,14 @@ export function stepSimulation(
 
   // 4. Advance trains with headway buffer, unavailable-corridor protection, boarding/alighting/transfers
   const nextTrains: Train[] = prev.trains.map((train) => {
+    if (train.status === 'out_of_service') {
+      return {
+        ...train,
+        speedKmh: 0,
+        passengerLoad: 0,
+        dwellRemainingSec: 0,
+      };
+    }
     const line = lineMap.get(train.lineId);
     if (!line || train.routeStationIds.length < 2) return train;
 
@@ -380,10 +433,15 @@ export function stepSimulation(
 
         // Boarding capped strictly by waiting queue, train spare capacity, and platform boarding rate
         const freeSpace = Math.max(0, train.capacity - pax);
-        const maxBoard = Math.max(0, Math.round(st.boardingRatePerMin * safeDt * capPenalty));
+        const headwayBoost = line.headwayMin < line.baseHeadwayMin ? 1.12 : 1.0;
+        const maxBoard = Math.max(0, Math.round(st.boardingRatePerMin * safeDt * capPenalty * headwayBoost));
         const boarding = Math.min(st.currentWaitingPassengers, freeSpace, maxBoard);
         pax = Math.min(train.capacity, pax + boarding);
         st.currentWaitingPassengers = Math.max(0, st.currentWaitingPassengers - boarding);
+        stationBoardingAccumulator.set(
+          st.id,
+          (stationBoardingAccumulator.get(st.id) ?? 0) + boarding
+        );
       }
 
       const nextDwell = Math.max(0, dwellSec - safeDt * 60);
@@ -612,16 +670,24 @@ export function stepSimulation(
 
     const exitsThisStep = stationExitAccumulator.get(st.id) ?? 0;
     const transfersThisStep = stationTransferAccumulator.get(st.id) ?? 0;
+    const boardingsThisStep = stationBoardingAccumulator.get(st.id) ?? 0;
     const entryRate = stationArrivalRate.get(st.id) ?? st.baseDemandRatePerMin;
     const instantExitRate = exitsThisStep / safeDt;
     const instantTransferRate = transfersThisStep / safeDt;
+    const instantBoardingRate = boardingsThisStep / safeDt;
     const prevExitRate = st.lastExitRatePerMin ?? 0;
     const prevTransferRate = st.lastTransferRatePerMin ?? 0;
+    const prevBoardingRate = st.lastBoardingRatePerMin ?? st.boardingRatePerMin * 0.45;
 
     const smoothedExitRate =
       instantExitRate > 0
         ? Math.round((prevExitRate * 0.45 + instantExitRate * 0.55) * 10) / 10
         : Math.round(prevExitRate * 0.85 * 10) / 10;
+
+    const smoothedBoardingRate =
+      instantBoardingRate > 0
+        ? Math.round((prevBoardingRate * 0.45 + instantBoardingRate * 0.55) * 10) / 10
+        : Math.round(prevBoardingRate * 0.88 * 10) / 10;
 
     const smoothedTransferRate =
       !st.isInterchange || st.lineIds.length <= 1
@@ -636,6 +702,7 @@ export function stepSimulation(
       lastEntryRatePerMin: entryRate,
       lastExitRatePerMin: smoothedExitRate,
       lastTransferRatePerMin: smoothedTransferRate,
+      lastBoardingRatePerMin: smoothedBoardingRate,
       cumulativeDelayedPassengers:
         st.cumulativeDelayedPassengers +
         (loadPct >= 75 ? Math.round(st.currentWaitingPassengers * 0.04) : 0),
@@ -647,8 +714,9 @@ export function stepSimulation(
   // 6. Compute exact aggregate operational KPIs
   const totalWaiting = nextStations.reduce((s, st) => s + st.currentWaitingPassengers, 0);
   const totalPlatformCap = nextStations.reduce((s, st) => s + st.platformCapacity, 0);
-  const totalOnboard = nextTrains.reduce((s, t) => s + t.passengerLoad, 0);
-  const totalTrainCap = nextTrains.reduce((s, t) => s + t.capacity, 0);
+  const operationalTrains = nextTrains.filter((t) => t.status !== 'out_of_service');
+  const totalOnboard = operationalTrains.reduce((s, t) => s + t.passengerLoad, 0);
+  const totalTrainCap = operationalTrains.reduce((s, t) => s + t.capacity, 0);
 
   const stationOccupancyPct =
     Math.round((totalWaiting / Math.max(1, totalPlatformCap)) * 1000) / 10;
@@ -669,7 +737,7 @@ export function stepSimulation(
   const avgHeadway =
     prev.lines.reduce((s, l) => s + l.headwayMin, 0) / Math.max(1, prev.lines.length);
   const avgDelayMin =
-    nextTrains.reduce((s, t) => s + t.delaySec, 0) / Math.max(1, nextTrains.length) / 60;
+    operationalTrains.reduce((s, t) => s + t.delaySec, 0) / Math.max(1, operationalTrains.length) / 60;
   const backlogPenaltyMin = Math.max(0, (totalWaiting / Math.max(1, totalPlatformCap) - 0.5) * 3.8);
 
   const avgWaitTimeMin =
@@ -680,9 +748,9 @@ export function stepSimulation(
   const baselineWaitTimeMin =
     Math.round((baseAvgHeadway / 2 + avgDelayMin * 0.8 + backlogPenaltyMin * 1.25) * 100) / 100;
 
-  const delayedTrains = nextTrains.filter((t) => t.delaySec > 90 || t.status === 'held').length;
+  const delayedTrains = operationalTrains.filter((t) => t.delaySec > 90 || t.status === 'held').length;
   const onTimePerformancePct =
-    Math.round(((nextTrains.length - delayedTrains) / Math.max(1, nextTrains.length)) * 1000) /
+    Math.round(((operationalTrains.length - delayedTrains) / Math.max(1, operationalTrains.length)) * 1000) /
     10;
 
   const overcrowdedStationsCount = nextStations.filter(
@@ -704,7 +772,7 @@ export function stepSimulation(
   );
 
   const throughputPerHour = Math.round(
-    nextTrains.reduce((sum, t) => sum + t.passengerLoad * (t.speedKmh > 0 ? 1.85 : 0.9), 0) * 1.4
+    operationalTrains.reduce((sum, t) => sum + t.passengerLoad * (t.speedKmh > 0 ? 1.85 : 0.9), 0) * 1.4
   );
 
   const timeLabel = formatSimClock(nextSimTimeMin);
@@ -774,7 +842,7 @@ export function stepSimulation(
     simTimeMin: nextSimTimeMin,
     timeLabel,
     tickCount: nextTick,
-    activeTrains: nextTrains.length,
+    activeTrains: operationalTrains.length,
     delayedTrains,
     avgWaitTimeMin,
     baselineWaitTimeMin,
@@ -867,4 +935,95 @@ export function advanceSimulationByInterval(
     alerts: last.alerts,
     historyPoints,
   };
+}
+
+export function classifyStationCrowdingTier(utilizationPct: number): CrowdingTier {
+  if (utilizationPct >= 90) return 'Critical Overcrowding';
+  if (utilizationPct >= 75) return 'High Congestion';
+  if (utilizationPct >= 55) return 'Elevated';
+  return 'Normal';
+}
+
+export function computeStationPassengerFlowMetrics(
+  stations: Station[],
+  lines: MetroLine[],
+  trains: Train[]
+): StationPassengerFlowMetric[] {
+  const lineMap = new Map(lines.map((l) => [l.id, l]));
+
+  return stations.map((st) => {
+    const utilizationPct = Math.round(
+      (st.currentWaitingPassengers / Math.max(1, st.platformCapacity)) * 1000
+    ) / 10;
+    // Platform footprint modeled as ~1.8 pax per sqm at 100% platformCapacity (i.e. 180 pax/100m² nominal cap)
+    const densityPaxPer100Sqm = Math.round(utilizationPct * 1.8 * 10) / 10;
+
+    const servingLines = st.lineIds
+      .map((lid) => lineMap.get(lid))
+      .filter((l): l is MetroLine => Boolean(l));
+    const avgServingHeadway =
+      servingLines.length > 0
+        ? servingLines.reduce((sum, l) => sum + l.headwayMin, 0) / servingLines.length
+        : 4.5;
+
+    const servingTrains = trains.filter(
+      (t) =>
+        t.status !== 'out_of_service' &&
+        (st.lineIds.includes(t.lineId) ||
+          t.routeStationIds[t.currentSegmentIndex] === st.id ||
+          t.routeStationIds[t.currentSegmentIndex + 1] === st.id)
+    );
+    const avgServingTrainOccupancyPct =
+      servingTrains.length > 0
+        ? Math.round(
+            (servingTrains.reduce((s, t) => s + t.passengerLoad / Math.max(1, t.capacity), 0) /
+              servingTrains.length) *
+              1000
+          ) / 10
+        : 0;
+    const avgServingDelayMin =
+      servingTrains.length > 0
+        ? servingTrains.reduce((s, t) => s + t.delaySec, 0) / servingTrains.length / 60
+        : 0;
+
+    const queueOverflowRatio = Math.max(0, utilizationPct / 100 - 0.65);
+    const estimatedWaitMin = Math.round(
+      (avgServingHeadway / (2 * Math.max(1, servingLines.length * 0.65)) +
+        avgServingDelayMin * 0.6 +
+        queueOverflowRatio * 4.5) *
+        100
+    ) / 100;
+
+    const arrivalRatePerMin = st.lastEntryRatePerMin ?? st.baseDemandRatePerMin;
+    const boardingRatePerMin =
+      st.lastBoardingRatePerMin ?? Math.round(Math.min(st.boardingRatePerMin, arrivalRatePerMin * 0.92) * 10) / 10;
+    const alightingRatePerMin =
+      st.lastExitRatePerMin ?? Math.round(arrivalRatePerMin * st.alightingRatio * 10) / 10;
+    const transferRatePerMin = st.isInterchange ? st.lastTransferRatePerMin ?? 0 : 0;
+
+    const throughputPaxPerHour = Math.round((boardingRatePerMin + alightingRatePerMin) * 60);
+    const crowdingTier = classifyStationCrowdingTier(utilizationPct);
+
+    return {
+      stationId: st.id,
+      stationCode: st.code,
+      stationName: st.name,
+      lineIds: st.lineIds,
+      isInterchange: st.isInterchange,
+      waitingPassengers: st.currentWaitingPassengers,
+      platformCapacity: st.platformCapacity,
+      concourseCapacity: st.concourseCapacity,
+      utilizationPct,
+      densityPaxPer100Sqm,
+      arrivalRatePerMin,
+      boardingRatePerMin,
+      alightingRatePerMin,
+      transferRatePerMin,
+      estimatedWaitMin,
+      throughputPaxPerHour,
+      avgServingTrainOccupancyPct,
+      crowdingTier,
+      status: st.status,
+    };
+  });
 }

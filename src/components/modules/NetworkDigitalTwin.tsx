@@ -7,19 +7,21 @@ import {
   Maximize2,
   Minus,
   Plus,
+  Search,
   ShieldAlert,
   TrainFront,
   Wrench,
   Zap,
 } from 'lucide-react';
 import { useMetro } from '../../context/MetroContext';
+import { useUiFeedback } from '../../context/UiFeedbackContext';
 import { AssetStatus } from '../../types/metro';
 import { StatusLabel, formatSpeed } from '../StatusText';
 
 type OverlayMode = 'congestion' | 'risk' | 'speed';
 
 const BASE_W = 1020;
-const BASE_H = 610;
+const BASE_H = 640;
 
 function statusHexColor(status: AssetStatus): string {
   switch (status) {
@@ -54,10 +56,13 @@ export const NetworkDigitalTwin: React.FC = () => {
     settings,
   } = useMetro();
 
+  const { notify, requestConfirm } = useUiFeedback();
   const [overlayMode, setOverlayMode] = useState<OverlayMode>('congestion');
   const [lineFilter, setLineFilter] = useState<string>('ALL');
+  const [stationSearch, setStationSearch] = useState<string>('');
+  const [showDensityOverlay, setShowDensityOverlay] = useState<boolean>(true);
   const [zoom, setZoom] = useState<number>(1);
-  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: -12 });
   const dragRef = useRef<{
     active: boolean;
     startX: number;
@@ -97,8 +102,21 @@ export const NetworkDigitalTwin: React.FC = () => {
 
   const resetView = () => {
     setZoom(1);
-    setPan({ x: 0, y: 0 });
+    setPan({ x: 0, y: -12 });
   };
+
+  const matchingStations = useMemo(() => {
+    const q = stationSearch.trim().toLowerCase();
+    if (!q) return [];
+    return stations
+      .filter(
+        (s) =>
+          s.name.toLowerCase().includes(q) ||
+          s.code.toLowerCase().includes(q) ||
+          s.zone.toLowerCase().includes(q)
+      )
+      .slice(0, 6);
+  }, [stationSearch, stations]);
 
   const stationMap = useMemo(() => new Map(stations.map((s) => [s.id, s])), [stations]);
   const lineMap = useMemo(() => new Map(lines.map((l) => [l.id, l])), [lines]);
@@ -237,7 +255,7 @@ export const NetworkDigitalTwin: React.FC = () => {
       </div>
 
       {/* Toolbar */}
-      <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 mr-1">
             <Layers className="w-3.5 h-3.5" />
@@ -257,44 +275,93 @@ export const NetworkDigitalTwin: React.FC = () => {
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 overlayMode === tab.id
                   ? 'bg-indigo-600 text-white'
-                  : 'bg-[#080D1A] text-slate-300 border border-slate-800 hover:border-slate-700'
+                  : 'bg-[#080E1C] text-slate-300 border border-slate-800 hover:border-slate-700'
               }`}
             >
               {tab.label}
             </button>
           ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setLineFilter('ALL')}
-            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-              lineFilter === 'ALL'
-                ? 'bg-slate-700 text-white'
-                : 'text-slate-400 hover:text-slate-200'
+            onClick={() => setShowDensityOverlay((v) => !v)}
+            aria-pressed={showDensityOverlay}
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap border ${
+              showDensityOverlay
+                ? 'bg-purple-500/20 border-purple-500/40 text-purple-200'
+                : 'bg-[#080E1C] border-slate-800 text-slate-400 hover:text-slate-200'
             }`}
           >
-            All Lines
+            Density Rings {showDensityOverlay ? 'On' : 'Off'}
           </button>
-          {lines.map((l) => (
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Quick Station Search */}
+          <div className="relative">
+            <label htmlFor="twin-station-search" className="sr-only">
+              Search stations
+            </label>
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              id="twin-station-search"
+              type="text"
+              value={stationSearch}
+              onChange={(e) => setStationSearch(e.target.value)}
+              placeholder="Find station..."
+              className="h-8 pl-8 pr-3 w-40 rounded-lg bg-[#080E1C] border border-slate-800 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            {matchingStations.length > 0 && (
+              <div className="absolute right-0 mt-1.5 w-56 bg-[#0F1729] border border-slate-700 rounded-lg shadow-xl z-20 py-1">
+                {matchingStations.map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedAsset({ type: 'station', id: st.id });
+                      setStationSearch('');
+                      notify('info', `Inspecting ${st.name} (${st.code})`);
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-slate-800 text-xs flex items-center justify-between gap-2"
+                  >
+                    <span className="text-slate-100 truncate">{st.name}</span>
+                    <span className="font-mono text-[11px] text-slate-400">{st.code}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
             <button
-              key={l.id}
               type="button"
-              onClick={() => setLineFilter(l.id)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                lineFilter === l.id
-                  ? 'bg-slate-800 text-white border border-slate-600'
+              onClick={() => setLineFilter('ALL')}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                lineFilter === 'ALL'
+                  ? 'bg-slate-700 text-white'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <span
-                className="w-2 h-2 rounded-sm shrink-0"
-                style={{ backgroundColor: l.color }}
-              />
-              <span>{l.code}</span>
+              All Lines
             </button>
-          ))}
+            {lines.map((l) => (
+              <button
+                key={l.id}
+                type="button"
+                onClick={() => setLineFilter(l.id)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                  lineFilter === l.id
+                    ? 'bg-slate-800 text-white border border-slate-600'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <span
+                  className="w-2 h-2 rounded-sm shrink-0"
+                  style={{ backgroundColor: l.color }}
+                />
+                <span>{l.code}</span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -563,13 +630,27 @@ export const NetworkDigitalTwin: React.FC = () => {
                     <title>
                       {`${st.name} (${st.code}) · ${st.currentWaitingPassengers}/${st.platformCapacity} waiting (${loadPct}%) · Status: ${st.status}`}
                     </title>
-                    {(hasDisruption || loadPct >= 75) && (
+                    {(showDensityOverlay || hasDisruption || loadPct >= 75) && (
                       <circle
                         cx={st.x}
                         cy={st.y}
-                        r={st.isInterchange ? 19 : 15}
-                        fill={hasDisruption || loadPct >= 90 ? '#EF4444' : '#F97316'}
-                        fillOpacity={0.2}
+                        r={
+                          showDensityOverlay
+                            ? Math.max(15, Math.min(46, 12 + loadPct * 0.34))
+                            : st.isInterchange
+                              ? 19
+                              : 15
+                        }
+                        fill={
+                          hasDisruption || loadPct >= 90
+                            ? '#EF4444'
+                            : loadPct >= 75
+                              ? '#F97316'
+                              : loadPct >= 55
+                                ? '#FACC15'
+                                : '#10B981'
+                        }
+                        fillOpacity={hasDisruption ? 0.28 : loadPct >= 75 ? 0.22 : 0.12}
                       />
                     )}
                     <circle
@@ -653,14 +734,21 @@ export const NetworkDigitalTwin: React.FC = () => {
                       {`${train.code} (${line?.code}) · ${train.passengerLoad}/${train.capacity} pax · ${train.speedKmh} km/h · ${train.status}`}
                     </title>
                     <rect
-                      x={-9}
-                      y={-5}
-                      width={18}
-                      height={10}
-                      rx={3}
+                      x={-10}
+                      y={-5.5}
+                      width={20}
+                      height={11}
+                      rx={3.5}
                       fill={fill}
-                      stroke={isSelected ? '#FFFFFF' : '#080D1A'}
+                      stroke={isSelected ? '#FFFFFF' : '#080E1C'}
                       strokeWidth={isSelected ? 2 : 1.5}
+                    />
+                    <circle
+                      cx={train.direction === 1 ? 5 : -5}
+                      cy={0}
+                      r={1.6}
+                      fill="#FFFFFF"
+                      fillOpacity={0.9}
                     />
                   </g>
                 );
@@ -752,7 +840,7 @@ export const NetworkDigitalTwin: React.FC = () => {
                   </span>
                   <span className="text-[11px] text-slate-400">Click to navigate</span>
                 </div>
-                <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
                   {connectedNeighbors.map(({ conn, neighbor, line }) => {
                     if (!neighbor) return null;
                     return (
@@ -836,6 +924,7 @@ export const NetworkDigitalTwin: React.FC = () => {
                       severity: 2,
                       durationMin: 35,
                     });
+                    notify('warning', `Crowd surge injected at ${selectedStation.name}`, 'Severity 2 · 35 min duration.');
                   }}
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-xs font-medium text-rose-200 transition-colors"
                 >
@@ -935,7 +1024,25 @@ export const NetworkDigitalTwin: React.FC = () => {
               <div className="flex flex-col gap-2">
                 <button
                   type="button"
-                  onClick={() => toggleConnectionAvailability(selectedConn.id)}
+                  onClick={() => {
+                    const willClose = selectedConn.operationalState !== 'inactive';
+                    if (willClose) {
+                      requestConfirm({
+                        title: `Close Corridor ${selectedConn.code}?`,
+                        description:
+                          'Setting this corridor inactive will mark it unavailable in the Digital Twin, reroute passenger pressure onto neighboring stations, and restrict optimization recommendations across this track.',
+                        confirmLabel: 'Close Corridor',
+                        tone: 'danger',
+                        onConfirm: () => {
+                          toggleConnectionAvailability(selectedConn.id);
+                          notify('warning', `Corridor ${selectedConn.code} closed`);
+                        },
+                      });
+                    } else {
+                      toggleConnectionAvailability(selectedConn.id);
+                      notify('success', `Corridor ${selectedConn.code} reopened`);
+                    }
+                  }}
                   className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg border text-xs font-medium transition-colors ${
                     selectedConn.operationalState === 'inactive'
                       ? 'bg-emerald-600/20 hover:bg-emerald-600/30 border-emerald-500/40 text-emerald-200'
@@ -960,6 +1067,7 @@ export const NetworkDigitalTwin: React.FC = () => {
                       severity: 2,
                       durationMin: 40,
                     });
+                    notify('warning', `Signal fault injected on ${selectedConn.code}`, 'Severity 2 · 40 min duration.');
                   }}
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-xs font-medium text-rose-200 transition-colors"
                 >

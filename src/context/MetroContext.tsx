@@ -13,9 +13,14 @@ import {
   DisruptionInput,
   getFailureModePenalties,
   simulateDisruptionCascade,
+  simulateMultiDisruptionCascade,
 } from '../engine/disruptionEngine';
 import { answerCopilotQuestionDeterministically } from '../engine/copilotEngine';
-import { computeOptimizationStrategies } from '../engine/optimizationEngine';
+import {
+  WHAT_IF_PRESETS,
+  computeOptimizationStrategies,
+  runBaselineVsAdaptiveComparison,
+} from '../engine/optimizationEngine';
 import {
   buildInfrastructureAssetCatalog,
   computeAssetDisruptionForecasts,
@@ -29,6 +34,7 @@ import {
   SimulationState,
   advanceSimulationByInterval,
   applyStrategyEffectsToState,
+  computeStationPassengerFlowMetrics,
   stepSimulation,
 } from '../engine/simulationEngine';
 import {
@@ -55,6 +61,7 @@ import {
   AiOperationalBriefing,
   AlertNotification,
   AssetDisruptionForecast,
+  BaselineVsAdaptiveResult,
   CopilotExchange,
   DemandPeriod,
   DisruptionCascadeResult,
@@ -76,8 +83,17 @@ import {
   SimulationMetrics,
   SimulationScenario,
   Station,
+  StationPassengerFlowMetric,
   Train,
+  WhatIfScenarioConfig,
 } from '../types/metro';
+
+export interface ActivityLogEntry {
+  id: string;
+  timeLabel: string;
+  category: 'simulation' | 'scenario' | 'disruption' | 'optimization' | 'maintenance';
+  message: string;
+}
 
 interface MetroContextValue {
   activeModule: NavigationModule;
@@ -119,6 +135,10 @@ interface MetroContextValue {
   appliedStrategyIds: string[];
   toggleOptimizationStrategy: (strategyId: string) => void;
   applyTopRecommendations: () => void;
+  applyAdaptivePortfolioToLiveSim: (strategyIds: string[]) => void;
+
+  // Passenger flow intelligence & crowding
+  stationFlowMetrics: StationPassengerFlowMetric[];
 
   // Disruption simulation & cascade
   injectDisruption: (input: DisruptionInput) => void;
@@ -126,6 +146,14 @@ interface MetroContextValue {
   toggleConnectionAvailability: (connId: string) => void;
   cascadeResult: DisruptionCascadeResult | null;
   runCascadeAnalysis: (input: DisruptionInput) => DisruptionCascadeResult;
+  runMultiCascadeAnalysis: (inputs: DisruptionInput[]) => DisruptionCascadeResult;
+
+  // Reproducible What-If & Fixed vs Adaptive Lab
+  whatIfConfig: WhatIfScenarioConfig;
+  setWhatIfConfig: (cfg: WhatIfScenarioConfig) => void;
+  whatIfResult: BaselineVsAdaptiveResult | null;
+  runWhatIfComparison: (cfg?: WhatIfScenarioConfig, customStrategyIds?: string[]) => BaselineVsAdaptiveResult;
+  launchWhatIfFromDisruption: (inputs: DisruptionInput[]) => void;
 
   // Selection for Digital Twin inspector
   selectedAsset: { type: 'station' | 'connection' | 'train'; id: string } | null;
@@ -178,6 +206,8 @@ interface MetroContextValue {
   clearDisruptionDraft: () => void;
   copilotExchanges: CopilotExchange[];
   askCopilot: (question: string) => Promise<void>;
+  activityLog: ActivityLogEntry[];
+  logActivity: (category: ActivityLogEntry['category'], message: string) => void;
 }
 
 const MetroContext = createContext<MetroContextValue | null>(null);
@@ -294,6 +324,20 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [alerts, setAlerts] = useState<AlertNotification[]>(initialBoot.alerts);
   const [history, setHistory] = useState<SimulationHistoryPoint[]>(initialBoot.initialHistory);
   const [readAlertIds, setReadAlertIds] = useState<Set<string>>(() => new Set());
+  const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>(() => [
+    {
+      id: 'act-boot-2',
+      timeLabel: initialBoot.metrics.timeLabel,
+      category: 'simulation',
+      message: `Completed ${initialBoot.initialHistory.length} deterministic warm-up ticks across 4 lines.`,
+    },
+    {
+      id: 'act-boot-1',
+      timeLabel: '08:15:00',
+      category: 'scenario',
+      message: `Loaded scenario "${BUILTIN_SCENARIOS[0].name}" (${BUILTIN_SCENARIOS[0].demandMultiplier.toFixed(2)}x demand).`,
+    },
+  ]);
 
   const [isRunning, setIsRunningState] = useState<boolean>(false);
   const [hasStarted, setHasStarted] = useState<boolean>(false);
@@ -340,6 +384,10 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   >({});
   const [disruptionDraft, setDisruptionDraft] = useState<DisruptionInput | null>(null);
   const [copilotExchanges, setCopilotExchanges] = useState<CopilotExchange[]>([]);
+  const [whatIfConfig, setWhatIfConfig] = useState<WhatIfScenarioConfig>(WHAT_IF_PRESETS[5]);
+  const [whatIfResult, setWhatIfResult] = useState<BaselineVsAdaptiveResult | null>(() =>
+    runBaselineVsAdaptiveComparison(initialBoot.nextState, WHAT_IF_PRESETS[5])
+  );
 
   const simStateRef = useRef(simState);
   simStateRef.current = simState;
@@ -388,6 +436,20 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [readAlertIds]
   );
 
+  const logActivity = useCallback(
+    (category: ActivityLogEntry['category'], message: string) => {
+      const timeLabel = metrics.timeLabel;
+      const entry: ActivityLogEntry = {
+        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timeLabel,
+        category,
+        message,
+      };
+      setActivityLog((prev) => [entry, ...prev].slice(0, 14));
+    },
+    [metrics.timeLabel]
+  );
+
   const stepOnce = useCallback(() => {
     setHasStarted(true);
     const result = stepSimulation(simStateRef.current, 0.5);
@@ -422,8 +484,12 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setPredictions(result.predictions);
       mergeAlerts(result.alerts);
       setHistory((prev) => [...prev, ...result.historyPoints].slice(-40));
+      logActivity(
+        'simulation',
+        `Advanced simulation by +${minutes < 1 ? `${Math.round(minutes * 60)}s` : `${minutes}m`} to ${result.metrics.timeLabel}.`
+      );
     },
-    [mergeAlerts]
+    [mergeAlerts, logActivity]
   );
 
   useEffect(() => {
@@ -456,14 +522,16 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setActiveScenarioId(target.id);
       setIsRunningState(false);
       applyScenarioState(target);
+      logActivity('scenario', `Loaded scenario "${target.name}" (${target.demandMultiplier.toFixed(2)}x demand).`);
     },
-    [scenarios, applyScenarioState]
+    [scenarios, applyScenarioState, logActivity]
   );
 
   const resetSimulation = useCallback(() => {
     setIsRunningState(false);
     applyScenarioState(activeScenario);
-  }, [activeScenario, applyScenarioState]);
+    logActivity('simulation', `Reset simulation to initial "${activeScenario.name}" baseline.`);
+  }, [activeScenario, applyScenarioState, logActivity]);
 
   const setDemandMultiplier = useCallback((val: number) => {
     const clamped = Math.max(0.4, Math.min(2.2, Math.round(val * 100) / 100));
@@ -504,7 +572,8 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         simState.trains,
         simState.disruptions,
         predictions,
-        simState.appliedStrategyIds
+        simState.appliedStrategyIds,
+        simState.connections
       ),
     [
       simState.lines,
@@ -513,7 +582,18 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       simState.disruptions,
       predictions,
       simState.appliedStrategyIds,
+      simState.connections,
     ]
+  );
+
+  const stationFlowMetrics = useMemo(
+    () =>
+      computeStationPassengerFlowMetrics(
+        simState.stations,
+        simState.lines,
+        simState.trains
+      ),
+    [simState.stations, simState.lines, simState.trains]
   );
 
   const toggleOptimizationStrategy = useCallback(
@@ -545,16 +625,22 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setMetrics(stepRes.metrics);
       setPredictions(stepRes.predictions);
       mergeAlerts(stepRes.alerts);
+      logActivity(
+        'optimization',
+        `${enable ? 'Applied' : 'Reverted'} strategy "${target.title}".`
+      );
     },
-    [strategies, mergeAlerts]
+    [strategies, mergeAlerts, logActivity]
   );
 
   const applyTopRecommendations = useCallback(() => {
     let workingState = { ...simStateRef.current };
     const nextApplied = new Set(workingState.appliedStrategyIds);
-    for (const s of strategies.slice(0, 3)) {
+    let addedCount = 0;
+    for (const s of strategies.filter((st) => st.feasible !== false).slice(0, 3)) {
       if (!nextApplied.has(s.id)) {
         nextApplied.add(s.id);
+        addedCount += 1;
         const eff = applyStrategyEffectsToState(workingState.lines, workingState.stations, s, true);
         workingState = {
           ...workingState,
@@ -569,7 +655,40 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setMetrics(stepRes.metrics);
     setPredictions(stepRes.predictions);
     mergeAlerts(stepRes.alerts);
-  }, [strategies, mergeAlerts]);
+    if (addedCount > 0) {
+      logActivity('optimization', `Applied top ${addedCount} adaptive optimization strategies.`);
+    }
+  }, [strategies, mergeAlerts, logActivity]);
+
+  const applyAdaptivePortfolioToLiveSim = useCallback(
+    (strategyIds: string[]) => {
+      let workingState = { ...simStateRef.current };
+      const nextApplied = new Set(workingState.appliedStrategyIds);
+      let addedCount = 0;
+      for (const s of strategies) {
+        if (strategyIds.includes(s.id) && !nextApplied.has(s.id) && s.feasible !== false) {
+          nextApplied.add(s.id);
+          addedCount += 1;
+          const eff = applyStrategyEffectsToState(workingState.lines, workingState.stations, s, true);
+          workingState = {
+            ...workingState,
+            lines: eff.lines,
+            stations: eff.stations,
+          };
+        }
+      }
+      workingState.appliedStrategyIds = Array.from(nextApplied);
+      const stepRes = stepSimulation(workingState, 0.25);
+      setSimState(stepRes.nextState);
+      setMetrics(stepRes.metrics);
+      setPredictions(stepRes.predictions);
+      mergeAlerts(stepRes.alerts);
+      if (addedCount > 0) {
+        logActivity('optimization', `Deployed What-If adaptive portfolio (${addedCount} new strategies).`);
+      }
+    },
+    [strategies, mergeAlerts, logActivity]
+  );
 
   const runCascadeAnalysis = useCallback((input: DisruptionInput) => {
     const res = simulateDisruptionCascade(
@@ -581,6 +700,61 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setCascadeResult(res);
     return res;
   }, []);
+
+  const runMultiCascadeAnalysis = useCallback((inputs: DisruptionInput[]) => {
+    const res = simulateMultiDisruptionCascade(
+      inputs,
+      simStateRef.current.stations,
+      simStateRef.current.connections,
+      simStateRef.current.lines,
+      simStateRef.current.trains
+    );
+    setCascadeResult(res);
+    return res;
+  }, []);
+
+  const runWhatIfComparison = useCallback(
+    (cfg?: WhatIfScenarioConfig, customStrategyIds?: string[]) => {
+      const targetCfg = cfg ?? whatIfConfig;
+      if (cfg) {
+        setWhatIfConfig(cfg);
+      }
+      const res = runBaselineVsAdaptiveComparison(
+        simStateRef.current,
+        targetCfg,
+        customStrategyIds
+      );
+      setWhatIfResult(res);
+      return res;
+    },
+    [whatIfConfig]
+  );
+
+  const launchWhatIfFromDisruption = useCallback(
+    (inputs: DisruptionInput[]) => {
+      const customCfg: WhatIfScenarioConfig = {
+        id: `wif-custom-${Date.now()}`,
+        label:
+          inputs.length > 1
+            ? `Custom Multi-Disruption (${inputs.length} incidents)`
+            : `Disruption Response (${inputs[0]?.failureMode ?? 'signal_fault'})`,
+        description: `Imported directly from Cascading Disruption Simulator (${inputs.length} incident${inputs.length > 1 ? 's' : ''}).`,
+        archetype: inputs.length > 1 ? 'multi_disruption' : 'section_failure',
+        demandMultiplier: Math.max(1.35, simStateRef.current.demandMultiplier),
+        surgeStationIds: inputs
+          .filter((i) => i.targetType === 'station')
+          .map((i) => i.targetId),
+        unavailableTrainCount: 0,
+        disruptions: inputs,
+        inactiveConnectionIds: [],
+        durationMin: 45,
+        seed: simStateRef.current.seed ?? 202604,
+      };
+      runWhatIfComparison(customCfg);
+      setActiveModule('optimization');
+    },
+    [runWhatIfComparison]
+  );
 
   const injectDisruption = useCallback(
     (input: DisruptionInput) => {
@@ -630,12 +804,14 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setPredictions(stepRes.predictions);
       mergeAlerts(stepRes.alerts);
       runCascadeAnalysis(input);
+      logActivity('disruption', `Injected Sev ${input.severity} ${penalties.label} at ${targetName}.`);
     },
-    [mergeAlerts, runCascadeAnalysis]
+    [mergeAlerts, runCascadeAnalysis, logActivity]
   );
 
   const resolveDisruption = useCallback(
     (id: string) => {
+      const target = simStateRef.current.disruptions.find((d) => d.id === id);
       const nextBase: SimulationState = {
         ...simStateRef.current,
         disruptions: simStateRef.current.disruptions.map((d) =>
@@ -647,12 +823,17 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setMetrics(stepRes.metrics);
       setPredictions(stepRes.predictions);
       mergeAlerts(stepRes.alerts);
+      if (target) {
+        logActivity('disruption', `Resolved active incident "${target.title}".`);
+      }
     },
-    [mergeAlerts]
+    [mergeAlerts, logActivity]
   );
 
   const toggleConnectionAvailability = useCallback(
     (connId: string) => {
+      const conn = simStateRef.current.connections.find((c) => c.id === connId);
+      const willClose = conn?.operationalState !== 'inactive';
       const nextBase: SimulationState = {
         ...simStateRef.current,
         connections: simStateRef.current.connections.map((c) =>
@@ -669,8 +850,14 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setMetrics(stepRes.metrics);
       setPredictions(stepRes.predictions);
       mergeAlerts(stepRes.alerts);
+      if (conn) {
+        logActivity(
+          'disruption',
+          `${willClose ? 'Closed' : 'Reopened'} corridor segment ${conn.code}.`
+        );
+      }
     },
-    [mergeAlerts]
+    [mergeAlerts, logActivity]
   );
 
   const saveCurrentScenario = useCallback(
@@ -933,8 +1120,9 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const updateMaintenanceApproval = useCallback(
     (recId: string, status: MaintenanceApprovalStatus) => {
       setMaintenanceApprovals((prev) => ({ ...prev, [recId]: status }));
+      logActivity('maintenance', `Maintenance recommendation ${recId} marked "${status}".`);
     },
-    []
+    [logActivity]
   );
 
   const openInDisruptionSimulator = useCallback(
@@ -1094,11 +1282,19 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     appliedStrategyIds: simState.appliedStrategyIds,
     toggleOptimizationStrategy,
     applyTopRecommendations,
+    applyAdaptivePortfolioToLiveSim,
+    stationFlowMetrics,
     injectDisruption,
     resolveDisruption,
     toggleConnectionAvailability,
     cascadeResult,
     runCascadeAnalysis,
+    runMultiCascadeAnalysis,
+    whatIfConfig,
+    setWhatIfConfig,
+    whatIfResult,
+    runWhatIfComparison,
+    launchWhatIfFromDisruption,
     selectedAsset,
     setSelectedAsset,
     scenarios,
@@ -1139,6 +1335,8 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     clearDisruptionDraft,
     copilotExchanges,
     askCopilot,
+    activityLog,
+    logActivity,
   };
 
   return <MetroContext.Provider value={value}>{children}</MetroContext.Provider>;

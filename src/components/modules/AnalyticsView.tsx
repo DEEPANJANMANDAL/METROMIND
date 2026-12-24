@@ -1,24 +1,66 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  CheckCircle2,
+  Download,
+  SlidersHorizontal,
+} from 'lucide-react';
+import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
   Legend,
+  Line,
+  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
 import { useMetro } from '../../context/MetroContext';
-import { computeLinePerformanceBreakdown } from '../../engine/analyticsEngine';
+import { useUiFeedback } from '../../context/UiFeedbackContext';
+import {
+  computeLinePerformanceBreakdown,
+  formatMetricsCsv,
+} from '../../engine/analyticsEngine';
+import { AssetStatus } from '../../types/metro';
+
+const TOOLTIP_STYLE = {
+  backgroundColor: '#080E1C',
+  borderColor: '#334155',
+  borderRadius: '8px',
+  fontSize: '12px',
+  color: '#E2E8F0',
+};
 
 export const AnalyticsView: React.FC = () => {
-  const { lines, stations, trains, metrics, appliedStrategyIds } = useMetro();
+  const {
+    activeScenario,
+    lines,
+    stations,
+    trains,
+    history,
+    stationFlowMetrics,
+    infrastructureAssets,
+    whatIfResult,
+    cascadeResult,
+    metrics,
+    appliedStrategyIds,
+    setActiveModule,
+  } = useMetro();
+  const { notify } = useUiFeedback();
+  const [lineFilter, setLineFilter] = useState<string>('ALL');
 
   const lineData = useMemo(
     () => computeLinePerformanceBreakdown(lines, stations, trains),
     [lines, stations, trains]
+  );
+
+  const hasNonZeroDelay = useMemo(
+    () => lineData.some((d) => d.avgDelaySec > 0),
+    [lineData]
   );
 
   const waitDeltaPct =
@@ -30,11 +72,135 @@ export const AnalyticsView: React.FC = () => {
         ) / 10
       : 0;
 
+  const congestionBars = useMemo(() => {
+    const filtered =
+      lineFilter === 'ALL'
+        ? stationFlowMetrics
+        : stationFlowMetrics.filter((s) => s.lineIds.includes(lineFilter));
+    return [...filtered]
+      .sort((a, b) => b.utilizationPct - a.utilizationPct)
+      .slice(0, 10)
+      .map((s) => ({
+        code: s.stationCode,
+        name: s.stationName,
+        utilizationPct: Math.round(s.utilizationPct * 10) / 10,
+        tier: s.crowdingTier,
+      }));
+  }, [stationFlowMetrics, lineFilter]);
+
+  const passengerFlowBars = useMemo(() => {
+    const filtered =
+      lineFilter === 'ALL'
+        ? stationFlowMetrics
+        : stationFlowMetrics.filter((s) => s.lineIds.includes(lineFilter));
+    return [...filtered]
+      .sort((a, b) => b.arrivalRatePerMin - a.arrivalRatePerMin)
+      .slice(0, 8)
+      .map((s) => ({
+        code: s.stationCode,
+        arrivals: Math.round(s.arrivalRatePerMin),
+        boarding: Math.round(s.boardingRatePerMin),
+        transfers: Math.round(s.transferRatePerMin),
+      }));
+  }, [stationFlowMetrics, lineFilter]);
+
+  const riskDistData = useMemo(() => {
+    const tiers: { tier: AssetStatus; label: string; color: string }[] = [
+      { tier: 'critical', label: 'Critical', color: '#EF4444' },
+      { tier: 'high', label: 'High Risk', color: '#F97316' },
+      { tier: 'elevated', label: 'Elevated', color: '#FACC15' },
+      { tier: 'nominal', label: 'Nominal', color: '#10B981' },
+    ];
+    return tiers.map((t) => ({
+      ...t,
+      count: infrastructureAssets.filter((a) => a.riskCategory === t.tier).length,
+    }));
+  }, [infrastructureAssets]);
+
+  const trainUtilBars = useMemo(() => {
+    return trains
+      .filter((t) => t.status !== 'out_of_service')
+      .filter((t) => lineFilter === 'ALL' || t.lineId === lineFilter)
+      .map((t) => ({
+        code: t.code,
+        loadPct: Math.round((t.passengerLoad / Math.max(1, t.capacity)) * 100),
+        lineColor: lines.find((l) => l.id === t.lineId)?.color ?? '#6366F1',
+      }));
+  }, [trains, lines, lineFilter]);
+
+  const cascadeDelayBars = useMemo(() => {
+    if (!cascadeResult) return [];
+    return cascadeResult.stationImpacts
+      .slice(0, 10)
+      .map((imp) => ({
+        name: imp.stationName.split(' ')[0],
+        fullName: imp.stationName,
+        delayMin: imp.addedDelayMin,
+        hop: imp.hopDistance,
+      }));
+  }, [cascadeResult]);
+
+  const handleExportCsv = () => {
+    const csv = formatMetricsCsv(activeScenario.name, metrics, stations, lineData);
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `metromind-${activeScenario.presetKey}-analytics.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    notify('success', 'Analytics CSV exported');
+  };
+
   return (
     <div className="space-y-6">
-      {/* Before vs After Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-4 space-y-1">
+      {/* Analytics Filter & Export Toolbar */}
+      <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-medium text-slate-400 mr-1.5">Corridor Scope:</span>
+          <button
+            type="button"
+            onClick={() => setLineFilter('ALL')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+              lineFilter === 'ALL'
+                ? 'bg-indigo-600 text-white'
+                : 'bg-[#080E1C] border border-slate-800 text-slate-300 hover:text-white'
+            }`}
+          >
+            All Lines
+          </button>
+          {lines.map((l) => (
+            <button
+              key={l.id}
+              type="button"
+              onClick={() => setLineFilter(l.id)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors border ${
+                lineFilter === l.id
+                  ? 'bg-slate-800 border-slate-600 text-white'
+                  : 'bg-[#080E1C] border-slate-800 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <span className="w-2 h-2 rounded-sm shrink-0" style={{ backgroundColor: l.color }} />
+              <span>{l.code}</span>
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleExportCsv}
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
+        >
+          <Download className="w-3.5 h-3.5" />
+          <span>Export Analytics CSV</span>
+        </button>
+      </div>
+
+      {/* Top KPI Summary Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1">
           <div className="text-xs text-slate-400">Wait Time Reduction</div>
           <div className="font-mono tabular-nums text-2xl font-semibold text-emerald-400">
             {waitDeltaPct > 0 ? `-${waitDeltaPct}%` : '0.0%'}
@@ -44,15 +210,15 @@ export const AnalyticsView: React.FC = () => {
           </div>
         </div>
 
-        <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-4 space-y-1">
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1">
           <div className="text-xs text-slate-400">Active Strategies</div>
-          <div className="font-mono tabular-nums text-2xl font-semibold text-indigo-300">
+          <div className="font-mono tabular-nums text-2xl font-semibold text-blue-300">
             {appliedStrategyIds.length}
           </div>
           <div className="text-xs text-slate-400">Applied adaptive levers</div>
         </div>
 
-        <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-4 space-y-1">
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1">
           <div className="text-xs text-slate-400">Network On-Time Rate</div>
           <div className="font-mono tabular-nums text-2xl font-semibold text-slate-100">
             {metrics.onTimePerformancePct.toFixed(1)}%
@@ -60,81 +226,171 @@ export const AnalyticsView: React.FC = () => {
           <div className="text-xs text-slate-400">≤ 90s headway tolerance</div>
         </div>
 
-        <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-4 space-y-1">
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1">
           <div className="text-xs text-slate-400">System Throughput</div>
-          <div className="font-mono tabular-nums text-2xl font-semibold text-slate-100">
+          <div className="font-mono tabular-nums text-2xl font-semibold text-purple-300">
             {metrics.throughputPerHour.toLocaleString()}
           </div>
           <div className="text-xs text-slate-400">passengers / hour</div>
         </div>
       </div>
 
-      {/* Line-by-Line Charts */}
+      {/* Row 1: Time-Series Line Chart + Passenger Flow Bar Chart */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-5 space-y-4">
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 space-y-4">
           <div>
             <h2 className="font-display text-sm font-semibold text-slate-100">
-              Line On-Time Performance & Consist Load (%)
+              Network Time-Series: Load, Wait & On-Time Performance
             </h2>
             <p className="text-xs text-slate-400">
-              Comparison of schedule adherence versus onboard capacity utilization per corridor
+              Recorded across {history.length} deterministic simulation steps
             </p>
           </div>
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={lineData} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+              <LineChart data={history} margin={{ top: 8, right: 12, left: -4, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
-                <XAxis dataKey="lineCode" stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
-                <YAxis stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} domain={[0, 100]} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#080D1A',
-                    borderColor: '#334155',
-                    borderRadius: '8px',
-                    fontSize: '12px',
-                    color: '#E2E8F0',
-                  }}
+                <XAxis dataKey="timeLabel" stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                <YAxis
+                  yAxisId="left"
+                  stroke="#64748B"
+                  tick={{ fill: '#94A3B8', fontSize: 11 }}
+                  tickFormatter={(v) => `${v}%`}
+                  domain={[0, 110]}
                 />
-                <Legend wrapperStyle={{ fontSize: '12px' }} />
-                <Bar dataKey="onTimePct" name="On-Time (%)" fill="#10B981" radius={[4, 4, 0, 0]} />
-                <Bar
-                  dataKey="avgTrainLoadPct"
-                  name="Train Load (%)"
-                  fill="#818CF8"
-                  radius={[4, 4, 0, 0]}
+                <YAxis
+                  yAxisId="right"
+                  orientation="right"
+                  stroke="#64748B"
+                  tick={{ fill: '#94A3B8', fontSize: 11 }}
+                  tickFormatter={(v) => `${v}m`}
+                  domain={[0, 12]}
                 />
+                <Tooltip contentStyle={TOOLTIP_STYLE} />
+                <Legend wrapperStyle={{ fontSize: '11px' }} />
+                <Line
+                  yAxisId="left"
+                  type="monotone"
+                  dataKey="networkLoadPct"
+                  name="Network Load (%)"
+                  stroke="#818CF8"
+                  strokeWidth={2}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+                <Line
+                  yAxisId="left"
+                  type="monotone"
+                  dataKey="onTimePerformancePct"
+                  name="On-Time (%)"
+                  stroke="#10B981"
+                  strokeWidth={2}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+                <Line
+                  yAxisId="right"
+                  type="monotone"
+                  dataKey="avgWaitTimeMin"
+                  name="Avg Wait (min)"
+                  stroke="#38BDF8"
+                  strokeWidth={2}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 space-y-4">
+          <div>
+            <h2 className="font-display text-sm font-semibold text-slate-100">
+              Station Passenger Flow Balance (pax/min)
+            </h2>
+            <p className="text-xs text-slate-400">
+              Arrivals, boarding clearance, and cross-line transfer volume across top hubs
+            </p>
+          </div>
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={passengerFlowBars} margin={{ top: 8, right: 12, left: -8, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
+                <XAxis dataKey="code" stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                <YAxis stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                <Tooltip contentStyle={TOOLTIP_STYLE} />
+                <Legend wrapperStyle={{ fontSize: '11px' }} />
+                <Bar dataKey="arrivals" name="Arrivals (pax/m)" fill="#F59E0B" radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="boarding" name="Boarding (pax/m)" fill="#10B981" radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="transfers" name="Transfers (pax/m)" fill="#818CF8" radius={[3, 3, 0, 0]} isAnimationActive={false} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      {/* Row 2: Station Congestion Bar Chart + Infrastructure Risk Distribution */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+        <div className="xl:col-span-2 bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 space-y-4">
+          <div>
+            <h2 className="font-display text-sm font-semibold text-slate-100">
+              Station Platform Congestion Ranking (%)
+            </h2>
+            <p className="text-xs text-slate-400">
+              Queue utilization relative to safe platform capacity (≥90% critical, ≥75% high congestion)
+            </p>
+          </div>
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={congestionBars} margin={{ top: 8, right: 12, left: -4, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
+                <XAxis dataKey="code" stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                <YAxis
+                  stroke="#64748B"
+                  tick={{ fill: '#94A3B8', fontSize: 11 }}
+                  tickFormatter={(v) => `${v}%`}
+                />
+                <Tooltip contentStyle={TOOLTIP_STYLE} />
+                <Bar dataKey="utilizationPct" name="Platform Load (%)" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                  {congestionBars.map((entry, idx) => (
+                    <Cell
+                      key={idx}
+                      fill={
+                        entry.tier === 'Critical Overcrowding'
+                          ? '#EF4444'
+                          : entry.tier === 'High Congestion'
+                            ? '#F97316'
+                            : entry.tier === 'Elevated'
+                              ? '#FACC15'
+                              : '#10B981'
+                      }
+                    />
+                  ))}
+                </Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-5 space-y-4">
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 space-y-4">
           <div>
             <h2 className="font-display text-sm font-semibold text-slate-100">
-              Average Consist Delay by Line (seconds)
+              Infrastructure Risk Distribution
             </h2>
             <p className="text-xs text-slate-400">
-              Real-time cumulative schedule drift across active rolling stock sets
+              Asset count across heuristic failure-risk tiers
             </p>
           </div>
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={lineData} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+              <BarChart data={riskDistData} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
-                <XAxis dataKey="lineCode" stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
-                <YAxis stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#080D1A',
-                    borderColor: '#334155',
-                    borderRadius: '8px',
-                    fontSize: '12px',
-                    color: '#E2E8F0',
-                  }}
-                />
-                <Bar dataKey="avgDelaySec" name="Avg Delay (sec)" radius={[4, 4, 0, 0]}>
-                  {lineData.map((entry, idx) => (
-                    <Cell key={idx} fill={entry.color} />
+                <XAxis dataKey="label" stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                <YAxis allowDecimals={false} stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                <Tooltip contentStyle={TOOLTIP_STYLE} />
+                <Bar dataKey="count" name="Assets" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                  {riskDistData.map((d) => (
+                    <Cell key={d.tier} fill={d.color} />
                   ))}
                 </Bar>
               </BarChart>
@@ -143,8 +399,222 @@ export const AnalyticsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Line Breakdown Table */}
-      <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl overflow-hidden">
+      {/* Row 3: Train Utilisation Chart + Consist Delay (with Empty State) */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 space-y-4">
+          <div>
+            <h2 className="font-display text-sm font-semibold text-slate-100">
+              Rolling Stock Train Utilisation (%)
+            </h2>
+            <p className="text-xs text-slate-400">
+              Live onboard load vs. consist passenger capacity across active fleet
+            </p>
+          </div>
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={trainUtilBars} margin={{ top: 8, right: 12, left: -4, bottom: 12 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
+                <XAxis
+                  dataKey="code"
+                  stroke="#64748B"
+                  tick={{ fill: '#94A3B8', fontSize: 10 }}
+                  angle={-30}
+                  textAnchor="end"
+                  height={46}
+                  interval={0}
+                />
+                <YAxis
+                  stroke="#64748B"
+                  tick={{ fill: '#94A3B8', fontSize: 11 }}
+                  domain={[0, 100]}
+                  tickFormatter={(v) => `${v}%`}
+                />
+                <Tooltip contentStyle={TOOLTIP_STYLE} />
+                <Bar dataKey="loadPct" name="Onboard Load (%)" radius={[3, 3, 0, 0]} isAnimationActive={false}>
+                  {trainUtilBars.map((entry, idx) => (
+                    <Cell key={idx} fill={entry.lineColor} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 flex flex-col gap-4">
+          <div>
+            <h2 className="font-display text-sm font-semibold text-slate-100">
+              Average Consist Delay by Line (seconds)
+            </h2>
+            <p className="text-xs text-slate-400">
+              Real-time cumulative schedule drift across active rolling stock sets
+            </p>
+          </div>
+          {hasNonZeroDelay ? (
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={lineData} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
+                  <XAxis dataKey="lineCode" stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                  <YAxis
+                    stroke="#64748B"
+                    tick={{ fill: '#94A3B8', fontSize: 11 }}
+                    tickFormatter={(v) => `${v}s`}
+                  />
+                  <Tooltip contentStyle={TOOLTIP_STYLE} />
+                  <Bar dataKey="avgDelaySec" name="Avg Delay (sec)" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                    {lineData.map((entry, idx) => (
+                      <Cell key={idx} fill={entry.color} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <div className="flex-1 min-h-[240px] rounded-lg bg-[#080E1C] border border-slate-800/80 flex flex-col items-center justify-center p-6 text-center space-y-2.5">
+              <CheckCircle2 className="w-8 h-8 text-emerald-400" />
+              <div className="text-sm font-medium text-slate-100">
+                All corridors operating on schedule (0s delay)
+              </div>
+              <p className="text-xs text-slate-400 max-w-sm">
+                Inject a disruption from the Disruption Simulator or load the Signal Fault Cascade scenario to observe schedule drift propagate by line.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveModule('disruptions')}
+                className="px-3.5 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200 transition-colors"
+              >
+                Open Disruption Simulator
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Row 4: Baseline vs Adaptive Comparison + Disruption Propagation Visualization */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 flex flex-col gap-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-slate-100">
+                Baseline vs. Adaptive Optimization Trajectory
+              </h2>
+              <p className="text-xs text-slate-400">
+                {whatIfResult
+                  ? `${whatIfResult.scenario.label} · Wait time (min) over ${whatIfResult.scenario.durationMin}m rollout`
+                  : 'Run a What-If scenario to compare fixed timetable vs adaptive plan'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveModule('optimization')}
+              className="inline-flex items-center gap-1 text-xs font-medium text-blue-400 hover:text-blue-300 whitespace-nowrap"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>What-If Lab</span>
+            </button>
+          </div>
+          {whatIfResult ? (
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart
+                  data={whatIfResult.timeline}
+                  margin={{ top: 8, right: 12, left: -8, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
+                  <XAxis dataKey="label" stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                  <YAxis
+                    stroke="#64748B"
+                    tick={{ fill: '#94A3B8', fontSize: 11 }}
+                    tickFormatter={(v) => `${v}m`}
+                  />
+                  <Tooltip contentStyle={TOOLTIP_STYLE} />
+                  <Legend wrapperStyle={{ fontSize: '11px' }} />
+                  <Line
+                    type="monotone"
+                    dataKey="baselineWaitMin"
+                    name="Fixed Baseline Wait (min)"
+                    stroke="#94A3B8"
+                    strokeDasharray="4 4"
+                    strokeWidth={2}
+                    dot={false}
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="adaptiveWaitMin"
+                    name="Adaptive Plan Wait (min)"
+                    stroke="#10B981"
+                    strokeWidth={2.5}
+                    dot={false}
+                    isAnimationActive={false}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <div className="flex-1 min-h-[240px] rounded-lg bg-[#080E1C] border border-slate-800/80 flex items-center justify-center text-xs text-slate-400">
+              No comparison run yet.
+            </div>
+          )}
+        </div>
+
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 flex flex-col gap-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-slate-100">
+                Disruption Propagation Delay by Station Hop
+              </h2>
+              <p className="text-xs text-slate-400">
+                {cascadeResult
+                  ? `Added delay (min) from ${cascadeResult.targetName}`
+                  : 'Run a cascading analysis in Disruption Simulator'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveModule('disruptions')}
+              className="text-xs font-medium text-blue-400 hover:text-blue-300 whitespace-nowrap"
+            >
+              Simulator
+            </button>
+          </div>
+          {cascadeResult ? (
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart
+                  data={cascadeDelayBars}
+                  margin={{ top: 8, right: 12, left: -8, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
+                  <XAxis dataKey="name" stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 10 }} />
+                  <YAxis
+                    stroke="#64748B"
+                    tick={{ fill: '#94A3B8', fontSize: 11 }}
+                    tickFormatter={(v) => `+${v}m`}
+                  />
+                  <Tooltip contentStyle={TOOLTIP_STYLE} />
+                  <Area
+                    type="monotone"
+                    dataKey="delayMin"
+                    name="Added Delay (min)"
+                    stroke="#EF4444"
+                    fill="#EF4444"
+                    fillOpacity={0.22}
+                    isAnimationActive={false}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <div className="flex-1 min-h-[240px] rounded-lg bg-[#080E1C] border border-slate-800/80 flex items-center justify-center text-xs text-slate-400">
+              No cascading analysis yet.
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Corridor Efficiency Matrix */}
+      <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-800/80">
           <h2 className="font-display text-sm font-semibold text-slate-100">
             Corridor Efficiency Matrix
@@ -153,7 +623,7 @@ export const AnalyticsView: React.FC = () => {
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-800 text-[11px] font-medium text-slate-400 bg-[#0B1120]">
+              <tr className="border-b border-slate-800 text-[11px] font-medium text-slate-400 bg-[#0A1020]">
                 <th className="py-2.5 px-4">Line</th>
                 <th className="py-2.5 px-4 text-right">Headway</th>
                 <th className="py-2.5 px-4 text-right">Avg Delay</th>
@@ -164,7 +634,7 @@ export const AnalyticsView: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-slate-800/70 text-xs">
               {lineData.map((row) => (
-                <tr key={row.lineId} className="hover:bg-slate-800/40">
+                <tr key={row.lineId} className="hover:bg-slate-800/40 transition-colors">
                   <td className="py-2.5 px-4 font-medium text-slate-200 flex items-center gap-2">
                     <span
                       className="w-2.5 h-2.5 rounded-sm shrink-0"

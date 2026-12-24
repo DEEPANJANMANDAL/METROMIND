@@ -1,8 +1,10 @@
 import React from 'react';
+import { ConfirmModal } from './components/ConfirmModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { NotificationDrawer } from './components/NotificationDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
+import { ToastViewport } from './components/ToastViewport';
 import { TopBar } from './components/TopBar';
 import { AnalyticsView } from './components/modules/AnalyticsView';
 import { DisruptionSimulatorView } from './components/modules/DisruptionSimulatorView';
@@ -13,12 +15,13 @@ import { PassengerFlowView } from './components/modules/PassengerFlowView';
 import { PredictiveIntelligence } from './components/modules/PredictiveIntelligence';
 import { ReportsScenariosView } from './components/modules/ReportsScenariosView';
 import { MetroProvider, useMetro } from './context/MetroContext';
+import { UiFeedbackProvider } from './context/UiFeedbackContext';
 
 const CommandWorkspace: React.FC = () => {
   const { activeModule } = useMetro();
 
   return (
-    <div className="min-h-screen bg-[#080D1A] text-slate-100 flex">
+    <div className="min-h-screen bg-[#060B16] text-slate-100 flex">
       <Sidebar />
       <div className="flex-1 min-w-0 flex flex-col">
         <TopBar />
@@ -35,6 +38,8 @@ const CommandWorkspace: React.FC = () => {
       </div>
       <NotificationDrawer />
       <SettingsModal />
+      <ConfirmModal />
+      <ToastViewport />
     </div>
   );
 };
@@ -42,9 +47,11 @@ const CommandWorkspace: React.FC = () => {
 export default function App() {
   return (
     <ErrorBoundary>
-      <MetroProvider>
-        <CommandWorkspace />
-      </MetroProvider>
+      <UiFeedbackProvider>
+        <MetroProvider>
+          <CommandWorkspace />
+        </MetroProvider>
+      </UiFeedbackProvider>
     </ErrorBoundary>
   );
 }

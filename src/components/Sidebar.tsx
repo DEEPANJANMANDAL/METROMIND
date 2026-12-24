@@ -48,20 +48,20 @@ export const Sidebar: React.FC = () => {
   };
 
   const navContent = (isMobile: boolean) => (
-    <div className="flex flex-col h-full bg-[#0B1120] border-r border-slate-800/90 select-none">
+    <div className="flex flex-col h-full bg-[#0A1020] border-r border-slate-800/80 select-none">
       {/* Brand header */}
-      <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800/80 shrink-0">
+      <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800/70 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center shrink-0">
-            <Activity className="w-4 h-4 text-indigo-400" />
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600/30 to-indigo-600/30 border border-indigo-400/40 flex items-center justify-center shrink-0">
+            <Activity className="w-4 h-4 text-blue-300" />
           </div>
           {(!sidebarCollapsed || isMobile) && (
             <div className="min-w-0">
-              <div className="font-display font-semibold text-sm text-slate-100 tracking-tight truncate">
+              <div className="font-display font-semibold text-sm text-slate-50 tracking-tight truncate">
                 MetroMind AI
               </div>
               <div className="text-[11px] text-slate-400 truncate">
-                Operations Decision Core
+                Rail Operations Platform
               </div>
             </div>
           )}
@@ -71,7 +71,7 @@ export const Sidebar: React.FC = () => {
             type="button"
             onClick={() => setMobileNavOpen(false)}
             aria-label="Close navigation menu"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/70"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800/70 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -102,13 +102,13 @@ export const Sidebar: React.FC = () => {
               onClick={() => handleSelect(id)}
               title={sidebarCollapsed && !isMobile ? label : undefined}
               aria-current={active ? 'page' : undefined}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap ${
                 active
-                  ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/30'
-                  : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 border border-transparent'
+                  ? 'bg-gradient-to-r from-blue-600/20 to-indigo-600/15 text-blue-200 border border-blue-500/35'
+                  : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/50 border border-transparent'
               }`}
             >
-              <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-indigo-400' : 'text-slate-400'}`} />
+              <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-400' : 'text-slate-400'}`} />
               {(!sidebarCollapsed || isMobile) && (
                 <span className="truncate">{label}</span>
               )}
@@ -119,10 +119,10 @@ export const Sidebar: React.FC = () => {
 
       {/* Bottom simulated network notice */}
       {(!sidebarCollapsed || isMobile) && (
-        <div className="p-4 border-t border-slate-800/80 text-xs text-slate-400 space-y-1.5">
+        <div className="p-4 border-t border-slate-800/70 text-xs text-slate-400 space-y-1">
           <div className="font-medium text-slate-300">Simulated Environment</div>
           <div className="text-[11px] leading-relaxed text-slate-400">
-            Meridian Urban Rail · 4 lines · 13 stations · {metrics.activeTrains} simulated consists
+            Meridian Urban Rail · 4 lines · 13 stations · {metrics.activeTrains} consists
           </div>
           <div className="text-[11px] text-slate-500">INVENTRA 2026 PS-04</div>
         </div>

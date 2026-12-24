@@ -16,15 +16,21 @@ import {
   trainAndEvaluateFailureClassifier,
 } from './predictiveEngine';
 import { answerCopilotQuestionDeterministically } from './copilotEngine';
-import { simulateDisruptionCascade } from './disruptionEngine';
+import { simulateDisruptionCascade, simulateMultiDisruptionCascade } from './disruptionEngine';
 import {
+  WHAT_IF_PRESETS,
   buildBaselineVsOptimizedProjection,
   computeOptimizationStrategies,
+  formatComparisonReportCsv,
+  formatComparisonReportMarkdown,
+  runBaselineVsAdaptiveComparison,
 } from './optimizationEngine';
 import {
   SimulationState,
   advanceSimulationByInterval,
   applyStrategyEffectsToState,
+  classifyStationCrowdingTier,
+  computeStationPassengerFlowMetrics,
   formatSimClock,
   stepSimulation,
 } from './simulationEngine';
@@ -416,4 +422,141 @@ test('disruption forecasting, human maintenance approval workflow, and grounded 
   assert.equal(closureAns.intent, 'corridor_closure_impact');
   assert.ok(closureAns.headline.includes('M1-03'));
 });
+
+test('station passenger flow metrics classify all 4 crowding tiers and compute density, wait, and throughput', () => {
+  assert.equal(classifyStationCrowdingTier(30), 'Normal');
+  assert.equal(classifyStationCrowdingTier(62), 'Elevated');
+  assert.equal(classifyStationCrowdingTier(80), 'High Congestion');
+  assert.equal(classifyStationCrowdingTier(95), 'Critical Overcrowding');
+
+  const trains = createInitialTrains(INITIAL_LINES);
+  const flowMetrics = computeStationPassengerFlowMetrics(INITIAL_STATIONS, INITIAL_LINES, trains);
+  assert.equal(flowMetrics.length, INITIAL_STATIONS.length);
+  for (const fm of flowMetrics) {
+    assert.ok(fm.densityPaxPer100Sqm >= 0);
+    assert.ok(fm.estimatedWaitMin > 0);
+    assert.ok(fm.throughputPaxPerHour >= 0);
+    assert.ok(['Normal', 'Elevated', 'High Congestion', 'Critical Overcrowding'].includes(fm.crowdingTier));
+  }
+});
+
+test('multi-disruption simultaneous cascade compounds impact and outputs propagation edges & recovery estimate', () => {
+  const trains = createInitialTrains(INITIAL_LINES);
+  const single = simulateMultiDisruptionCascade(
+    [
+      {
+        targetType: 'connection',
+        targetId: 'C-L1-3',
+        failureMode: 'traction_power_drop',
+        severity: 3,
+        durationMin: 35,
+      },
+    ],
+    INITIAL_STATIONS,
+    INITIAL_CONNECTIONS,
+    INITIAL_LINES,
+    trains
+  );
+
+  const compound = simulateMultiDisruptionCascade(
+    [
+      {
+        targetType: 'connection',
+        targetId: 'C-L1-3',
+        failureMode: 'traction_power_drop',
+        severity: 3,
+        durationMin: 35,
+      },
+      {
+        targetType: 'station',
+        targetId: 'ST-MX',
+        failureMode: 'crowd_surge',
+        severity: 2,
+        durationMin: 30,
+      },
+      {
+        targetType: 'connection',
+        targetId: 'C-L2-2',
+        failureMode: 'signal_fault',
+        severity: 2,
+        durationMin: 25,
+      },
+    ],
+    INITIAL_STATIONS,
+    INITIAL_CONNECTIONS,
+    INITIAL_LINES,
+    trains
+  );
+
+  assert.equal(compound.incidentCount, 3);
+  assert.ok((compound.affectedEdges?.length ?? 0) >= 3);
+  assert.ok(compound.totalPassengerHoursLost > single.totalPassengerHoursLost);
+  assert.ok((compound.estimatedRecoveryMin ?? 0) > (single.estimatedRecoveryMin ?? 0));
+  assert.ok((compound.trainAvailabilityPenaltyPct ?? 0) > 0);
+  assert.ok((compound.transferSpilloverPct ?? 0) > 0);
+});
+
+test('constrained multi-objective optimizer and reproducible Baseline vs Adaptive simulation outperform fixed plan under stress', () => {
+  const initialTrains = createInitialTrains(INITIAL_LINES);
+  const baseState: SimulationState = {
+    simTimeMin: 8 * 60 + 15,
+    tickCount: 0,
+    demandMultiplier: 1.35,
+    demandPeriod: 'morning_peak',
+    transferIntensity: 1.15,
+    seed: 202604,
+    totalPassengersTransported: 0,
+    lines: INITIAL_LINES.map((l) => ({ ...l })),
+    stations: INITIAL_STATIONS.map((s) => ({ ...s, infrastructure: { ...s.infrastructure } })),
+    connections: INITIAL_CONNECTIONS.map((c) => ({ ...c, operationalState: 'active' })),
+    trains: initialTrains,
+    disruptions: [],
+    appliedStrategyIds: [],
+  };
+
+  // Verify strategy explanations and fleetSpare constraint enforcement
+  const zeroSpareLines = baseState.lines.map((l) => ({ ...l, fleetSpare: 0 }));
+  const zeroSpareStrats = computeOptimizationStrategies(
+    zeroSpareLines,
+    baseState.stations,
+    baseState.trains,
+    [],
+    [],
+    []
+  );
+  const hdwStrats = zeroSpareStrats.filter((s) => s.category === 'headway_compression');
+  assert.ok(hdwStrats.every((s) => s.feasible === false));
+  assert.ok(zeroSpareStrats.every((s) => Boolean(s.explanation?.whatChanges && s.explanation?.tradeOffs)));
+
+  // Verify all 6 What-If archetypes run cleanly and deterministic seed yields identical comparison outputs
+  assert.equal(WHAT_IF_PRESETS.length, 6);
+  const multiPreset = WHAT_IF_PRESETS.find((p) => p.archetype === 'multi_disruption')!;
+  const runA = runBaselineVsAdaptiveComparison(baseState, multiPreset);
+  const runB = runBaselineVsAdaptiveComparison(baseState, multiPreset);
+
+  assert.deepEqual(runA.baseline, runB.baseline);
+  assert.deepEqual(runA.adaptive, runB.adaptive);
+  assert.deepEqual(runA.improvements, runB.improvements);
+  assert.ok(runA.feasibleCandidateCount >= 2);
+  assert.ok(runA.selectedStrategies.length >= 2);
+
+  // Adaptive plan must demonstrably improve avg wait time & avg crowding compared to Fixed Baseline
+  assert.ok(
+    runA.adaptive.avgWaitTimeMin < runA.baseline.avgWaitTimeMin,
+    `Expected adaptive wait (${runA.adaptive.avgWaitTimeMin}) < baseline (${runA.baseline.avgWaitTimeMin})`
+  );
+  assert.ok(
+    runA.adaptive.avgStationCrowdingPct < runA.baseline.avgStationCrowdingPct,
+    `Expected adaptive crowding (${runA.adaptive.avgStationCrowdingPct}) < baseline (${runA.baseline.avgStationCrowdingPct})`
+  );
+  assert.ok(runA.improvements.waitTimeChangePct > 0);
+  assert.ok(runA.improvements.avgCrowdingChangePct > 0);
+
+  // Verify downloadable report builders contain full disclosures
+  const mdReport = formatComparisonReportMarkdown(runA);
+  const csvReport = formatComparisonReportCsv(runA);
+  assert.ok(mdReport.includes('Fixed Baseline') && mdReport.includes('Simulation Limitations Disclosure'));
+  assert.ok(csvReport.includes('Avg Wait Time (min)') && csvReport.includes('Station Code'));
+});
+
 

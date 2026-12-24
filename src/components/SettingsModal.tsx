@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Cloud, LogIn, LogOut, Save, X } from 'lucide-react';
 import { useMetro } from '../context/MetroContext';
+import { useUiFeedback } from '../context/UiFeedbackContext';
 
 export const SettingsModal: React.FC = () => {
   const {
@@ -14,6 +15,7 @@ export const SettingsModal: React.FC = () => {
     signOut,
     persistenceNotice,
   } = useMetro();
+  const { notify } = useUiFeedback();
 
   const [draft, setDraft] = useState(settings);
   const [saving, setSaving] = useState(false);
@@ -32,7 +34,11 @@ export const SettingsModal: React.FC = () => {
     setSavedMsg(null);
     try {
       await updateSettings(draft);
-      setSavedMsg(user ? 'Preferences saved to cloud & local session.' : 'Preferences saved locally.');
+      const msg = user
+        ? 'Preferences saved to cloud & local session.'
+        : 'Preferences saved locally.';
+      setSavedMsg(msg);
+      notify('success', 'Settings updated', msg);
     } finally {
       setSaving(false);
     }
@@ -49,7 +55,7 @@ export const SettingsModal: React.FC = () => {
         onClick={() => setSettingsModalOpen(false)}
         aria-hidden="true"
       />
-      <div className="relative z-10 w-full max-w-lg bg-[#0F172A] border border-slate-800 rounded-xl overflow-hidden">
+      <div className="relative z-10 w-full max-w-lg bg-[#0F1729] border border-slate-800 rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-100">
@@ -71,7 +77,7 @@ export const SettingsModal: React.FC = () => {
 
         <div className="p-6 space-y-6 max-h-[82vh] overflow-y-auto">
           {/* Cloud Sync / Google Auth Panel */}
-          <div className="p-4 rounded-lg bg-[#080D1A] border border-slate-800 flex items-center justify-between gap-4">
+          <div className="p-4 rounded-lg bg-[#080E1C] border border-slate-800 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <Cloud className={`w-5 h-5 shrink-0 ${user ? 'text-emerald-400' : 'text-slate-400'}`} />
               <div className="min-w-0">
@@ -129,7 +135,7 @@ export const SettingsModal: React.FC = () => {
                   maxLength={80}
                   value={draft.operatorName}
                   onChange={(e) => setDraft({ ...draft, operatorName: e.target.value })}
-                  className="w-full h-9 px-3 rounded-lg bg-[#080D1A] border border-slate-700 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full h-9 px-3 rounded-lg bg-[#080E1C] border border-slate-700 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
               <div>
@@ -143,7 +149,7 @@ export const SettingsModal: React.FC = () => {
                   maxLength={80}
                   value={draft.roleTitle}
                   onChange={(e) => setDraft({ ...draft, roleTitle: e.target.value })}
-                  className="w-full h-9 px-3 rounded-lg bg-[#080D1A] border border-slate-700 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full h-9 px-3 rounded-lg bg-[#080E1C] border border-slate-700 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
             </div>
@@ -159,7 +165,7 @@ export const SettingsModal: React.FC = () => {
                 maxLength={100}
                 value={draft.controlCenter}
                 onChange={(e) => setDraft({ ...draft, controlCenter: e.target.value })}
-                className="w-full h-9 px-3 rounded-lg bg-[#080D1A] border border-slate-700 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full h-9 px-3 rounded-lg bg-[#080E1C] border border-slate-700 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
 
@@ -174,7 +180,7 @@ export const SettingsModal: React.FC = () => {
                   onChange={(e) =>
                     setDraft({ ...draft, speedUnit: e.target.value as 'km/h' | 'mph' })
                   }
-                  className="w-full h-9 px-3 rounded-lg bg-[#080D1A] border border-slate-700 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full h-9 px-3 rounded-lg bg-[#080E1C] border border-slate-700 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
                   <option value="km/h">km/h (Metric)</option>
                   <option value="mph">mph (Imperial)</option>
@@ -190,7 +196,7 @@ export const SettingsModal: React.FC = () => {
                   onChange={(e) =>
                     setDraft({ ...draft, timeFormat: e.target.value as '24h' | '12h' })
                   }
-                  className="w-full h-9 px-3 rounded-lg bg-[#080D1A] border border-slate-700 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full h-9 px-3 rounded-lg bg-[#080E1C] border border-slate-700 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
                   <option value="24h">24-Hour (Railway)</option>
                   <option value="12h">12-Hour (AM/PM)</option>

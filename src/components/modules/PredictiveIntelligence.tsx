@@ -9,6 +9,7 @@ import {
   History,
   Info,
   Layers,
+  Search,
   ShieldAlert,
   Wrench,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  Legend,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -62,17 +64,27 @@ export const PredictiveIntelligence: React.FC = () => {
   const [activeTab, setActiveTab] = useState<PredictiveTab>('overview');
   const [categoryFilter, setCategoryFilter] = useState<'all' | SubsystemCategory>('all');
   const [riskFilter, setRiskFilter] = useState<'all' | AssetStatus>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [focusedId, setFocusedId] = useState<string>(
     infrastructureAssets[0]?.assetId ?? 'ASSET-TRK-L1-3'
   );
 
   const filteredAssets = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return infrastructureAssets.filter((a) => {
       if (categoryFilter !== 'all' && a.category !== categoryFilter) return false;
       if (riskFilter !== 'all' && a.riskCategory !== riskFilter) return false;
+      if (
+        q &&
+        !a.assetName.toLowerCase().includes(q) &&
+        !a.assetCode.toLowerCase().includes(q) &&
+        !SUBSYSTEM_CATEGORY_LABELS[a.category].toLowerCase().includes(q)
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [infrastructureAssets, categoryFilter, riskFilter]);
+  }, [infrastructureAssets, categoryFilter, riskFilter, searchQuery]);
 
   const focusedAsset =
     infrastructureAssets.find((a) => a.assetId === focusedId) ??
@@ -281,7 +293,7 @@ export const PredictiveIntelligence: React.FC = () => {
                         color: '#E2E8F0',
                       }}
                     />
-                    <Bar dataKey="risk" name="Heuristic Risk (%)" radius={[4, 4, 0, 0]}>
+                    <Bar dataKey="risk" name="Heuristic Risk (%)" radius={[4, 4, 0, 0]} isAnimationActive={false}>
                       {topRiskChartData.map((entry, idx) => (
                         <Cell
                           key={idx}
@@ -339,7 +351,7 @@ export const PredictiveIntelligence: React.FC = () => {
                         color: '#E2E8F0',
                       }}
                     />
-                    <Bar dataKey="count" name="Assets" radius={[4, 4, 0, 0]}>
+                    <Bar dataKey="count" name="Assets" radius={[4, 4, 0, 0]} isAnimationActive={false}>
                       {riskDistributionData.map((entry) => (
                         <Cell key={entry.tier} fill={entry.color} />
                       ))}
@@ -350,8 +362,8 @@ export const PredictiveIntelligence: React.FC = () => {
             </div>
           </div>
 
-          {/* Filter Toolbar */}
-          <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          {/* Filter & Search Toolbar */}
+          <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
               {SUBSYSTEM_FILTERS.map((cat) => (
                 <button
@@ -361,7 +373,7 @@ export const PredictiveIntelligence: React.FC = () => {
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     categoryFilter === cat.id
                       ? 'bg-indigo-600 text-white'
-                      : 'bg-[#080D1A] border border-slate-800 text-slate-300 hover:bg-slate-800'
+                      : 'bg-[#080E1C] border border-slate-800 text-slate-300 hover:bg-slate-800'
                   }`}
                 >
                   {cat.label}
@@ -369,92 +381,126 @@ export const PredictiveIntelligence: React.FC = () => {
               ))}
             </div>
 
-            <select
-              aria-label="Filter by risk tier"
-              value={riskFilter}
-              onChange={(e) => setRiskFilter(e.target.value as 'all' | AssetStatus)}
-              className="h-9 px-3 rounded-lg bg-[#080D1A] border border-slate-800 text-xs font-medium text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              <option value="all">All Risk Categories</option>
-              <option value="critical">Critical Risk</option>
-              <option value="high">High Risk</option>
-              <option value="elevated">Elevated Risk</option>
-              <option value="nominal">Nominal</option>
-            </select>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="relative">
+                <label htmlFor="asset-search" className="sr-only">
+                  Search infrastructure assets
+                </label>
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="asset-search"
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search assets..."
+                  className="h-9 pl-8 pr-3 w-44 rounded-lg bg-[#080E1C] border border-slate-800 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <select
+                aria-label="Filter by risk tier"
+                value={riskFilter}
+                onChange={(e) => setRiskFilter(e.target.value as 'all' | AssetStatus)}
+                className="h-9 px-3 rounded-lg bg-[#080E1C] border border-slate-800 text-xs font-medium text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="all">All Risk Categories</option>
+                <option value="critical">Critical Risk</option>
+                <option value="high">High Risk</option>
+                <option value="elevated">Elevated Risk</option>
+                <option value="nominal">Nominal</option>
+              </select>
+            </div>
           </div>
 
           {/* Asset Ranking Table + Deep Asset Inspector */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-            <div className="xl:col-span-7 bg-[#0F172A] border border-slate-800/90 rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-800/80 flex items-center justify-between">
-                <h2 className="font-display text-sm font-semibold text-slate-100">
-                  Infrastructure Health & Failure-Risk Register
-                </h2>
-                <span className="text-xs text-slate-400 font-mono tabular-nums">
+            <div className="xl:col-span-7 bg-[#0F1729] border border-slate-800/80 rounded-xl overflow-hidden flex flex-col">
+              <div className="px-5 py-4 border-b border-slate-800/80 flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-sm font-semibold text-slate-100">
+                    Infrastructure Health & Failure-Risk Register
+                  </h2>
+                  <p className="text-[11px] text-slate-400">Select any row to inspect sensor diagnostics</p>
+                </div>
+                <span className="text-xs text-slate-400 font-mono tabular-nums whitespace-nowrap">
                   {filteredAssets.length} subsystems
                 </span>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-800 text-[11px] font-medium text-slate-400 bg-[#0B1120]">
-                      <th className="py-2.5 px-4">Asset</th>
-                      <th className="py-2.5 px-3">Subsystem</th>
-                      <th className="py-2.5 px-3 text-right">Cond.</th>
-                      <th className="py-2.5 px-3 text-right">Risk ± Unc.</th>
-                      <th className="py-2.5 px-3">Priority</th>
-                      <th className="py-2.5 px-3">Status</th>
-                      <th className="py-2.5 px-4 text-right">Inspect</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/70 text-xs">
-                    {filteredAssets.map((item) => (
-                      <tr
-                        key={item.assetId}
-                        className={`hover:bg-slate-800/40 transition-colors ${
-                          focusedAsset?.assetId === item.assetId ? 'bg-indigo-950/30' : ''
-                        }`}
-                      >
-                        <td className="py-2.5 px-4">
-                          <div className="font-mono text-[11px] text-indigo-400">
-                            {item.assetCode}
-                          </div>
-                          <div className="font-medium text-slate-200 max-w-[210px] truncate">
-                            {item.assetName}
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 text-slate-400 whitespace-nowrap">
-                          {SUBSYSTEM_CATEGORY_LABELS[item.category]}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-200">
-                          {item.currentConditionPct.toFixed(0)}%
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                          <span className="text-slate-100 font-semibold">
-                            {item.heuristicRiskScorePct.toFixed(1)}%
-                          </span>
-                          <span className="text-slate-400 ml-1">±{item.uncertaintyMarginPct}%</span>
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-[11px] text-slate-300 whitespace-nowrap">
-                          {item.inspectionPriority}
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <StatusLabel status={item.riskCategory} context="risk" />
-                        </td>
-                        <td className="py-2.5 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setFocusedId(item.assetId)}
-                            className="text-indigo-400 hover:text-indigo-300 font-medium whitespace-nowrap"
-                          >
-                            Inspect
-                          </button>
-                        </td>
+
+              {filteredAssets.length === 0 ? (
+                <div className="p-10 text-center space-y-2.5">
+                  <div className="text-sm font-medium text-slate-200">No matching infrastructure assets</div>
+                  <p className="text-xs text-slate-400">Adjust your search query or clear subsystem and risk filters.</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setCategoryFilter('all');
+                      setRiskFilter('all');
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200"
+                  >
+                    Clear Filters
+                  </button>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-[11px] font-medium text-slate-400 bg-[#0A1020]">
+                        <th className="py-2.5 px-4">Asset & Subsystem</th>
+                        <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Cond.</th>
+                        <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Risk ± Unc.</th>
+                        <th className="py-2.5 px-2.5 whitespace-nowrap">Priority</th>
+                        <th className="py-2.5 px-4 whitespace-nowrap">Status</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70 text-xs">
+                      {filteredAssets.map((item) => {
+                        const isSelected = focusedAsset?.assetId === item.assetId;
+                        return (
+                          <tr
+                            key={item.assetId}
+                            onClick={() => setFocusedId(item.assetId)}
+                            className={`cursor-pointer hover:bg-slate-800/40 transition-colors ${
+                              isSelected ? 'bg-indigo-950/35' : ''
+                            }`}
+                          >
+                            <td className="py-2.5 px-4 min-w-[180px]">
+                              <div className="font-mono text-[11px] text-blue-400">
+                                {item.assetCode}
+                                <span className="text-slate-500 font-sans ml-1.5">
+                                  · {SUBSYSTEM_CATEGORY_LABELS[item.category]}
+                                </span>
+                              </div>
+                              <div className="font-medium text-slate-200 max-w-[230px] truncate">
+                                {item.assetName}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-200 whitespace-nowrap">
+                              {item.currentConditionPct.toFixed(0)}%
+                            </td>
+                            <td className="py-2.5 px-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                              <div className="text-slate-100 font-semibold">
+                                {item.heuristicRiskScorePct.toFixed(1)}%
+                              </div>
+                              <div className="text-[11px] text-slate-400">
+                                ±{item.uncertaintyMarginPct}%
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-2.5 font-mono text-[11px] text-slate-300 whitespace-nowrap">
+                              {item.inspectionPriority}
+                            </td>
+                            <td className="py-2.5 px-4 whitespace-nowrap">
+                              <StatusLabel status={item.riskCategory} context="risk" />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
 
             {/* Deep Asset Inspector */}
@@ -539,13 +585,14 @@ export const PredictiveIntelligence: React.FC = () => {
                         />
                         <Tooltip
                           contentStyle={{
-                            backgroundColor: '#080D1A',
+                            backgroundColor: '#080E1C',
                             borderColor: '#334155',
                             borderRadius: '8px',
                             fontSize: '11px',
                             color: '#E2E8F0',
                           }}
                         />
+                        <Legend wrapperStyle={{ fontSize: '10px' }} />
                         <Line
                           yAxisId="left"
                           type="monotone"
@@ -554,6 +601,7 @@ export const PredictiveIntelligence: React.FC = () => {
                           stroke="#38BDF8"
                           strokeWidth={2}
                           dot={false}
+                          isAnimationActive={false}
                         />
                         <Line
                           yAxisId="right"
@@ -564,6 +612,7 @@ export const PredictiveIntelligence: React.FC = () => {
                           strokeWidth={2}
                           dot={{ r: 2 }}
                           connectNulls={false}
+                          isAnimationActive={false}
                         />
                       </LineChart>
                     </ResponsiveContainer>
@@ -617,12 +666,13 @@ export const PredictiveIntelligence: React.FC = () => {
                   </div>
                   {focusedAsset.contributingFactors.map((cf, i) => (
                     <div key={i} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-slate-300">{cf.factor}</span>
-                        <span className="font-mono tabular-nums text-slate-400">
-                          {cf.contributionPct}% · {cf.reading}
+                      <div className="flex items-start justify-between gap-2 text-xs">
+                        <span className="text-slate-300 leading-snug">{cf.factor}</span>
+                        <span className="font-mono tabular-nums text-[11px] text-slate-400 whitespace-nowrap shrink-0">
+                          {cf.contributionPct}%
                         </span>
                       </div>
+                      <div className="text-[11px] font-mono text-slate-500">{cf.reading}</div>
                       <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden">
                         <div
                           className="h-full bg-indigo-500"

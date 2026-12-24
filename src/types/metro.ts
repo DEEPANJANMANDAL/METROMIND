@@ -35,6 +35,7 @@ export interface MetroLine {
   shortTurnEnabled: boolean;
   shortTurnRange?: [number, number];
   skipStopStationIds: string[];
+  allocatedFleetDelta?: number;
 }
 
 export interface InfrastructureTelemetry {
@@ -67,12 +68,14 @@ export interface Station {
   dwellTimeSec: number;
   meteringActive: boolean;
   shuttleReliefActive: boolean;
+  routeDiversionActive?: boolean;
   infrastructure: InfrastructureTelemetry;
   status: AssetStatus;
   cumulativeDelayedPassengers: number;
   lastEntryRatePerMin?: number;
   lastExitRatePerMin?: number;
   lastTransferRatePerMin?: number;
+  lastBoardingRatePerMin?: number;
 }
 
 export interface RailwayConnection {
@@ -108,7 +111,7 @@ export interface Train {
   capacity: number;
   passengerLoad: number;
   delaySec: number;
-  status: 'running' | 'dwelling' | 'held' | 'delayed';
+  status: 'running' | 'dwelling' | 'held' | 'delayed' | 'out_of_service';
   dwellRemainingSec: number;
 }
 
@@ -176,6 +179,15 @@ export interface CascadingTimelinePoint {
   avgLoadPct: number;
 }
 
+export interface CascadingEdgeImpact {
+  connectionId: string;
+  fromStationId: string;
+  toStationId: string;
+  lineId: string;
+  hopLevel: number;
+  severityScore: number;
+}
+
 export interface DisruptionCascadeResult {
   disruptionId: string;
   targetName: string;
@@ -188,13 +200,63 @@ export interface DisruptionCascadeResult {
   maxStationDelayMin: number;
   stationImpacts: CascadingStationImpact[];
   timeline: CascadingTimelinePoint[];
+  incidentCount?: number;
+  affectedEdges?: CascadingEdgeImpact[];
+  trainAvailabilityPenaltyPct?: number;
+  transferSpilloverPct?: number;
+  throughputDropPct?: number;
+  estimatedRecoveryMin?: number;
+  incidentSummaries?: string[];
 }
+
+export type CrowdingTier = 'Normal' | 'Elevated' | 'High Congestion' | 'Critical Overcrowding';
+
+export interface StationPassengerFlowMetric {
+  stationId: string;
+  stationCode: string;
+  stationName: string;
+  lineIds: string[];
+  isInterchange: boolean;
+  waitingPassengers: number;
+  platformCapacity: number;
+  concourseCapacity: number;
+  utilizationPct: number;
+  densityPaxPer100Sqm: number;
+  arrivalRatePerMin: number;
+  boardingRatePerMin: number;
+  alightingRatePerMin: number;
+  transferRatePerMin: number;
+  estimatedWaitMin: number;
+  throughputPaxPerHour: number;
+  avgServingTrainOccupancyPct: number;
+  crowdingTier: CrowdingTier;
+  status: AssetStatus;
+}
+
+export interface OptimizationExplanation {
+  whatChanges: string;
+  whyItChanges: string;
+  affectedStationNames: string[];
+  expectedBenefits: string;
+  tradeOffs: string;
+  operationalConstraints: string;
+  uncertaintyMarginPct: number;
+}
+
+export type OptimizationCategory =
+  | 'headway_compression'
+  | 'short_turn'
+  | 'skip_stop'
+  | 'shuttle_metering'
+  | 'fleet_reallocation'
+  | 'route_diversion';
 
 export interface OptimizationStrategy {
   id: string;
   title: string;
-  category: 'headway_compression' | 'short_turn' | 'skip_stop' | 'shuttle_metering';
+  category: OptimizationCategory;
   targetLineId: string;
+  sourceLineId?: string;
   targetStationIds: string[];
   estimatedWaitReductionPct: number;
   estimatedCrowdingReductionPct: number;
@@ -203,6 +265,101 @@ export interface OptimizationStrategy {
   feasibilityLabel: 'Immediate' | '5-Min Dispatch' | '10-Min Staging';
   rationale: string;
   applied: boolean;
+  feasible?: boolean;
+  objectiveScore?: number;
+  requiresHumanApproval?: true;
+  approvalStatus?: 'pending' | 'approved' | 'rejected';
+  explanation?: OptimizationExplanation;
+}
+
+export type WhatIfArchetype =
+  | 'demand_surge'
+  | 'section_failure'
+  | 'train_unavailability'
+  | 'station_congestion'
+  | 'extended_delay'
+  | 'multi_disruption';
+
+export interface WhatIfDisruptionSpec {
+  targetType: 'station' | 'connection';
+  targetId: string;
+  failureMode: FailureMode;
+  severity: 1 | 2 | 3;
+  durationMin: number;
+}
+
+export interface WhatIfScenarioConfig {
+  id: string;
+  label: string;
+  description: string;
+  archetype: WhatIfArchetype;
+  demandMultiplier: number;
+  surgeStationIds: string[];
+  unavailableTrainCount: number;
+  disruptions: WhatIfDisruptionSpec[];
+  inactiveConnectionIds: string[];
+  durationMin: number;
+  seed: number;
+}
+
+export interface ComparisonTimelinePoint {
+  minuteOffset: number;
+  label: string;
+  baselineWaitMin: number;
+  adaptiveWaitMin: number;
+  baselineCrowdingPct: number;
+  adaptiveCrowdingPct: number;
+  baselineThroughputPaxHr: number;
+  adaptiveThroughputPaxHr: number;
+  baselineOverloadedCount: number;
+  adaptiveOverloadedCount: number;
+}
+
+export interface StationComparisonDelta {
+  stationId: string;
+  stationCode: string;
+  stationName: string;
+  baselineCrowdingPct: number;
+  adaptiveCrowdingPct: number;
+  deltaCrowdingPct: number;
+  baselineWaitingPax: number;
+  adaptiveWaitingPax: number;
+}
+
+export interface PlanSimulationSummary {
+  mode: 'baseline' | 'adaptive';
+  avgWaitTimeMin: number;
+  maxStationQueuePax: number;
+  avgStationCrowdingPct: number;
+  throughputPaxPerHour: number;
+  totalTransportedPax: number;
+  trainUtilizationPct: number;
+  serviceRecoveryTimeMin: number;
+  overloadedStationsCount: number;
+}
+
+export interface BaselineVsAdaptiveResult {
+  scenario: WhatIfScenarioConfig;
+  baseline: PlanSimulationSummary;
+  adaptive: PlanSimulationSummary;
+  improvements: {
+    waitTimeChangePct: number;
+    maxQueueChangePct: number;
+    avgCrowdingChangePct: number;
+    throughputChangePct: number;
+    trainUtilizationChangePct: number;
+    recoveryTimeChangePct: number;
+    overloadedStationsDelta: number;
+  };
+  selectedStrategies: OptimizationStrategy[];
+  candidateCountEvaluated: number;
+  feasibleCandidateCount: number;
+  timeline: ComparisonTimelinePoint[];
+  stationDeltas: StationComparisonDelta[];
+  multiObjectiveRationale: string;
+  constraintsVerified: string[];
+  limitationsDisclosure: string;
+  generatedAt: string;
 }
 
 export interface SimulationHistoryPoint {

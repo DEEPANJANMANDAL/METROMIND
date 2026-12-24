@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { Download, Play, PlusCircle, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Download, Play, PlusCircle, Search, Trash2 } from 'lucide-react';
 import { useMetro } from '../../context/MetroContext';
+import { useUiFeedback } from '../../context/UiFeedbackContext';
 import {
   computeLinePerformanceBreakdown,
   formatMetricsCsv,
@@ -22,10 +23,29 @@ export const ReportsScenariosView: React.FC = () => {
     user,
   } = useMetro();
 
+  const { notify, requestConfirm } = useUiFeedback();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'builtin' | 'custom'>('all');
+
+  const filteredScenarios = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return scenarios.filter((sc) => {
+      if (sourceFilter === 'builtin' && !sc.isBuiltIn) return false;
+      if (sourceFilter === 'custom' && sc.isBuiltIn) return false;
+      if (
+        q &&
+        !sc.name.toLowerCase().includes(q) &&
+        !sc.description.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [scenarios, searchQuery, sourceFilter]);
 
   const handleCreateScenario = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,11 +56,11 @@ export const ReportsScenariosView: React.FC = () => {
       const saved = await saveCurrentScenario(name, description);
       setName('');
       setDescription('');
-      setFeedback(
-        user
-          ? `Saved "${saved.name}" to Cloud Firestore and local library.`
-          : `Saved "${saved.name}" to local scenario history.`
-      );
+      const msg = user
+        ? `Saved "${saved.name}" to Cloud Firestore and local library.`
+        : `Saved "${saved.name}" to local scenario history.`;
+      setFeedback(msg);
+      notify('success', 'Scenario snapshot saved', saved.name);
     } finally {
       setSaving(false);
     }
@@ -62,6 +82,7 @@ export const ReportsScenariosView: React.FC = () => {
     const lineBreakdown = computeLinePerformanceBreakdown(lines, stations, trains);
     const csv = formatMetricsCsv(activeScenario.name, metrics, stations, lineBreakdown);
     triggerDownload(`metromind-${activeScenario.presetKey}-telemetry.csv`, csv, 'text/csv');
+    notify('success', 'Telemetry CSV downloaded');
   };
 
   const handleExportJson = () => {
@@ -77,6 +98,7 @@ export const ReportsScenariosView: React.FC = () => {
       JSON.stringify(payload, null, 2),
       'application/json'
     );
+    notify('success', 'JSON snapshot downloaded');
   };
 
   return (
@@ -174,72 +196,145 @@ export const ReportsScenariosView: React.FC = () => {
       </div>
 
       {/* Scenario Library */}
-      <div className="bg-[#0F172A] border border-slate-800/90 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-800/80 flex items-center justify-between">
-          <h2 className="font-display text-sm font-semibold text-slate-100">
-            Scenario Library & Simulation History
-          </h2>
-          <span className="text-xs font-mono tabular-nums text-slate-400">
-            {scenarios.length} scenarios
-          </span>
+      <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-sm font-semibold text-slate-100">
+              Scenario Library & Simulation History
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              {filteredScenarios.length} of {scenarios.length} scenarios shown
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center bg-[#080E1C] border border-slate-800 rounded-lg p-1 gap-1 text-xs">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'builtin', label: 'Presets' },
+                  { id: 'custom', label: 'Saved' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSourceFilter(tab.id)}
+                  className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                    sourceFilter === tab.id
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <div className="relative">
+              <label htmlFor="scenario-search" className="sr-only">
+                Search scenarios
+              </label>
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                id="scenario-search"
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search scenarios..."
+                className="h-8 pl-8 pr-3 w-44 rounded-lg bg-[#080E1C] border border-slate-800 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
         </div>
 
-        <div className="divide-y divide-slate-800/70">
-          {scenarios.map((sc) => {
-            const isActive = sc.id === activeScenarioId;
-            return (
-              <div
-                key={sc.id}
-                className={`p-4 sm:px-5 flex flex-col md:flex-row md:items-center justify-between gap-4 ${
-                  isActive ? 'bg-indigo-950/20' : ''
-                }`}
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2 text-xs text-slate-400">
-                    <span className="font-medium text-slate-200 text-sm">{sc.name}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{sc.isBuiltIn ? 'Preset Scenario' : 'Saved Snapshot'}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">{sc.demandMultiplier.toFixed(2)}x demand</span>
-                  </div>
-                  <p className="text-xs text-slate-400 truncate max-w-2xl">{sc.description}</p>
-                  {sc.lastMetrics && (
-                    <div className="text-[11px] font-mono tabular-nums text-slate-400">
-                      Wait {sc.lastMetrics.avgWaitTimeMin.toFixed(2)}m · Load{' '}
-                      {sc.lastMetrics.networkLoadPct.toFixed(1)}% · OTP{' '}
-                      {sc.lastMetrics.onTimePerformancePct.toFixed(1)}%
+        {filteredScenarios.length === 0 ? (
+          <div className="p-8 text-center space-y-2">
+            <div className="text-sm font-medium text-slate-200">No scenarios match your filters</div>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setSourceFilter('all');
+              }}
+              className="px-3 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200"
+            >
+              Reset Search & Filter
+            </button>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-800/70">
+            {filteredScenarios.map((sc) => {
+              const isActive = sc.id === activeScenarioId;
+              return (
+                <div
+                  key={sc.id}
+                  className={`p-4 sm:px-5 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors ${
+                    isActive ? 'bg-indigo-950/20' : 'hover:bg-slate-800/25'
+                  }`}
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                      <span className="font-medium text-slate-100 text-sm">{sc.name}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{sc.isBuiltIn ? 'Preset Scenario' : 'Saved Snapshot'}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">{sc.demandMultiplier.toFixed(2)}x demand</span>
                     </div>
-                  )}
-                </div>
+                    <p className="text-xs text-slate-400 leading-relaxed max-w-3xl">
+                      {sc.description}
+                    </p>
+                    {sc.lastMetrics && (
+                      <div className="text-[11px] font-mono tabular-nums text-slate-400">
+                        Wait {sc.lastMetrics.avgWaitTimeMin.toFixed(2)}m · Load{' '}
+                        {sc.lastMetrics.networkLoadPct.toFixed(1)}% · OTP{' '}
+                        {sc.lastMetrics.onTimePerformancePct.toFixed(1)}%
+                      </div>
+                    )}
+                  </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => selectScenario(sc.id)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                      isActive
-                        ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/40'
-                        : 'bg-indigo-600 hover:bg-indigo-500 text-white'
-                    }`}
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>{isActive ? 'Active' : 'Load Scenario'}</span>
-                  </button>
-                  {!sc.isBuiltIn && (
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => deleteCustomScenario(sc.id)}
-                      aria-label={`Delete scenario ${sc.name}`}
-                      className="p-2 rounded-lg border border-slate-700 text-slate-400 hover:text-rose-400 hover:border-rose-500/40 transition-colors"
+                      onClick={() => {
+                        selectScenario(sc.id);
+                        notify('info', `Loaded scenario "${sc.name}"`);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                        isActive
+                          ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/40'
+                          : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                      }`}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Play className="w-3.5 h-3.5" />
+                      <span>{isActive ? 'Active' : 'Load Scenario'}</span>
                     </button>
-                  )}
+                    {!sc.isBuiltIn && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          requestConfirm({
+                            title: `Delete "${sc.name}"?`,
+                            description:
+                              'This removes the saved scenario snapshot from your local library (and cloud storage if signed in). This cannot be undone.',
+                            confirmLabel: 'Delete Scenario',
+                            tone: 'danger',
+                            onConfirm: async () => {
+                              await deleteCustomScenario(sc.id);
+                              notify('success', `Deleted scenario "${sc.name}"`);
+                            },
+                          });
+                        }}
+                        aria-label={`Delete scenario ${sc.name}`}
+                        className="p-2 rounded-lg border border-slate-700 text-slate-400 hover:text-rose-400 hover:border-rose-500/40 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Saved Optimization Reports */}

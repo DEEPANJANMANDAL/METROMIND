@@ -6,22 +6,37 @@
     --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --surface-canvas: #060B16;
+    --surface-shell: #0A1020;
+    --surface-card: #0F1729;
+    --surface-inset: #080E1C;
+    --border-subtle: rgba(148, 163, 184, 0.14);
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: #080D1A;
+    background-color: var(--surface-canvas);
     color: #E2E8F0;
     letter-spacing: 0.005em;
   }
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
+    text-wrap: balance;
   }
 
   .font-mono, .tabular-nums {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
+  }
+
+  button:focus-visible,
+  select:focus-visible,
+  input:focus-visible,
+  a:focus-visible,
+  [role="button"]:focus-visible {
+    outline: 2px solid rgba(99, 102, 241, 0.85);
+    outline-offset: 2px;
   }
 }
 
@@ -32,7 +47,7 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #080D1A;
+  background: #060B16;
 }
 
 ::-webkit-scrollbar-thumb {

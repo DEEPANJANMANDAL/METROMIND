@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertCircle, AlertTriangle, ArrowRight, CheckCheck, ShieldAlert, X } from 'lucide-react';
 import { useMetro } from '../context/MetroContext';
+import { useUiFeedback } from '../context/UiFeedbackContext';
 
 export const NotificationDrawer: React.FC = () => {
   const {
@@ -11,6 +12,7 @@ export const NotificationDrawer: React.FC = () => {
     setActiveModule,
     setSelectedAsset,
   } = useMetro();
+  const { notify } = useUiFeedback();
 
   if (!notificationOpen) return null;
 
@@ -35,7 +37,7 @@ export const NotificationDrawer: React.FC = () => {
         onClick={() => setNotificationOpen(false)}
         aria-hidden="true"
       />
-      <div className="relative z-10 w-full max-w-md bg-[#0B1120] border-l border-slate-800 h-full flex flex-col">
+      <div className="relative z-10 w-full max-w-md bg-[#0A1020] border-l border-slate-800 h-full flex flex-col">
         <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-100">
@@ -61,7 +63,10 @@ export const NotificationDrawer: React.FC = () => {
           </span>
           <button
             type="button"
-            onClick={markAllAlertsRead}
+            onClick={() => {
+              markAllAlertsRead();
+              notify('info', 'All alerts marked read');
+            }}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-400 hover:text-indigo-300"
           >
             <CheckCheck className="w-3.5 h-3.5" />
