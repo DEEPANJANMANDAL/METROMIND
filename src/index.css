@@ -6,17 +6,26 @@
     --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
-    --surface-canvas: #060B16;
-    --surface-shell: #0A1020;
-    --surface-card: #0F1729;
-    --surface-inset: #080E1C;
-    --border-subtle: rgba(148, 163, 184, 0.14);
+    --surface-canvas: #070614;
+    --surface-shell: #0C0A1E;
+    --surface-card: #12102B;
+    --surface-card-alt: #161436;
+    --surface-inset: #0B0A1D;
+    --border-subtle: rgba(167, 139, 250, 0.16);
+    --accent-teal: #2DD4BF;
+    --accent-amber: #FBBF24;
+    --accent-violet: #A78BFA;
+    --accent-rose: #FB7185;
+  }
+
+  html {
+    scroll-behavior: smooth;
   }
 
   body {
     font-family: var(--font-sans);
     background-color: var(--surface-canvas);
-    color: #E2E8F0;
+    color: #EDE9FE;
     letter-spacing: 0.005em;
   }
 
@@ -33,33 +42,103 @@
   button:focus-visible,
   select:focus-visible,
   input:focus-visible,
+  textarea:focus-visible,
   a:focus-visible,
   [role="button"]:focus-visible {
-    outline: 2px solid rgba(99, 102, 241, 0.85);
+    outline: 2px solid rgba(251, 191, 36, 0.85);
     outline-offset: 2px;
   }
 }
 
-/* Custom subtle scrollbars for command centre density */
+/* Signature multi-hue aurora text accents */
+.text-aurora-title {
+  background: linear-gradient(96deg, #FEF3C7 0%, #FBBF24 28%, #2DD4BF 64%, #C4B5FD 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.text-aurora-teal-violet {
+  background: linear-gradient(90deg, #5EEAD4 0%, #A78BFA 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.text-aurora-amber-rose {
+  background: linear-gradient(90deg, #FDE68A 0%, #FB923C 50%, #FB7185 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Ambient sparkling stars */
+@keyframes sparkleTwinkle {
+  0%, 100% {
+    opacity: 0.16;
+    transform: scale(0.75);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes sparkleDrift {
+  0% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+  100% {
+    transform: translateY(0px);
+  }
+}
+
+@keyframes dashFlow {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.sparkle-particle {
+  animation-name: sparkleTwinkle, sparkleDrift;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+
+.animated-dash {
+  animation: dashFlow 2.4s linear infinite;
+}
+
+/* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #060B16;
+  background: #070614;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1E293B;
+  background: #2C2756;
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: #433B7D;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;

@@ -57,9 +57,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenLanding }) => {
   };
 
   const navContent = (isMobile: boolean) => (
-    <div className="flex flex-col h-full bg-[#0A1020] border-r border-slate-800/80 select-none">
+    <div className="flex flex-col h-full bg-[#0C0A1E]/92 backdrop-blur-md border-r border-violet-500/20 select-none">
       {/* Brand header */}
-      <div className="h-16 px-4 flex items-center justify-between border-b border-slate-800/70 shrink-0">
+      <div className="h-16 px-4 flex items-center justify-between border-b border-violet-500/20 shrink-0">
         <button
           type="button"
           onClick={() => {
@@ -70,16 +70,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenLanding }) => {
           }}
           className="flex items-center gap-3 min-w-0 text-left group"
         >
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-500/25 to-blue-600/30 border border-cyan-400/40 flex items-center justify-center shrink-0">
-            <Activity className="w-4 h-4 text-cyan-300" />
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-400/25 via-rose-400/20 to-teal-400/25 border border-amber-400/45 flex items-center justify-center shrink-0">
+            <Activity className="w-4 h-4 text-amber-300" />
           </div>
           {(!sidebarCollapsed || isMobile) && (
             <div className="min-w-0">
-              <div className="font-display font-semibold text-sm text-slate-50 tracking-tight truncate group-hover:text-cyan-300 transition-colors">
+              <div className="font-display font-bold text-sm text-aurora-title tracking-tight truncate">
                 MetroMind AI
               </div>
-              <div className="text-[11px] text-slate-400 truncate">
-                Rail Operations Platform
+              <div className="text-[11px] text-violet-300/75 truncate">
+                Transit Command
               </div>
             </div>
           )}
@@ -122,11 +122,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenLanding }) => {
               aria-current={active ? 'page' : undefined}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap ${
                 active
-                  ? 'bg-gradient-to-r from-cyan-500/18 to-blue-600/15 text-cyan-200 border border-cyan-400/35'
-                  : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/50 border border-transparent'
+                  ? 'bg-gradient-to-r from-amber-400/20 via-violet-500/20 to-teal-400/15 text-amber-200 border border-amber-400/40'
+                  : 'text-violet-200/75 hover:text-teal-200 hover:bg-violet-500/15 border border-transparent'
               }`}
             >
-              <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-cyan-300' : 'text-slate-400'}`} />
+              <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-amber-300' : 'text-violet-300/70'}`} />
               {(!sidebarCollapsed || isMobile) && (
                 <span className="truncate">{label}</span>
               )}
@@ -135,8 +135,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenLanding }) => {
         })}
       </nav>
 
-      {/* Bottom landing return & simulated network notice */}
-      <div className="p-3 border-t border-slate-800/70 space-y-3">
+      {/* Bottom landing return */}
+      <div className="p-3 border-t border-violet-500/20 space-y-2.5">
         {onOpenLanding && (
           <button
             type="button"
@@ -144,20 +144,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenLanding }) => {
               onOpenLanding();
               setMobileNavOpen(false);
             }}
-            title={sidebarCollapsed && !isMobile ? 'Return to Landing Experience' : undefined}
-            className={`w-full flex items-center ${sidebarCollapsed && !isMobile ? 'justify-center px-2' : 'gap-2.5 px-3'} py-2 rounded-lg text-xs font-medium text-slate-300 hover:text-cyan-200 bg-[#080E1C] hover:bg-slate-800/70 border border-slate-800 transition-colors whitespace-nowrap`}
+            title={sidebarCollapsed && !isMobile ? 'Return to Launch Page' : undefined}
+            className={`w-full flex items-center ${sidebarCollapsed && !isMobile ? 'justify-center px-2' : 'gap-2.5 px-3'} py-2 rounded-lg text-xs font-medium text-teal-200 hover:text-amber-200 bg-[#141133] hover:bg-violet-500/20 border border-teal-400/30 transition-colors whitespace-nowrap`}
           >
-            <Globe className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
-            {(!sidebarCollapsed || isMobile) && <span>Landing Experience</span>}
+            <Globe className="w-3.5 h-3.5 shrink-0 text-teal-300" />
+            {(!sidebarCollapsed || isMobile) && <span>Launch Page</span>}
           </button>
         )}
         {(!sidebarCollapsed || isMobile) && (
-          <div className="px-1 text-xs text-slate-400 space-y-1">
-            <div className="font-medium text-slate-300">Simulated Environment</div>
-            <div className="text-[11px] leading-relaxed text-slate-400">
-              Meridian Urban Rail · 4 lines · 13 stations · {metrics.activeTrains} consists
-            </div>
-            <div className="text-[11px] text-slate-500">INVENTRA 2026 PS-04</div>
+          <div className="px-1 text-[11px] text-violet-300/70 font-mono whitespace-nowrap">
+            4 lines · 13 stn · {metrics.activeTrains} trains
           </div>
         )}
       </div>

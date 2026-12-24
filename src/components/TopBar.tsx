@@ -86,29 +86,27 @@ export const TopBar: React.FC = () => {
   };
 
   return (
-    <header className="sticky top-0 z-30 h-16 bg-[#0A1020]/95 backdrop-blur-md border-b border-slate-800/80 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4">
+    <header className="sticky top-0 z-30 h-16 bg-[#0C0A1E]/88 backdrop-blur-md border-b border-violet-500/20 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4">
       {/* Left: Mobile menu + Module Title + Clock */}
       <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
         <button
           type="button"
           onClick={() => setMobileNavOpen(true)}
           aria-label="Open navigation menu"
-          className="lg:hidden p-2 rounded-lg text-slate-300 hover:bg-slate-800 transition-colors shrink-0"
+          className="lg:hidden p-2 rounded-lg text-violet-200 hover:bg-violet-500/20 transition-colors shrink-0"
         >
           <Menu className="w-5 h-5" />
         </button>
 
         <div className="min-w-0">
-          <h1 className="font-display text-sm sm:text-base font-semibold text-slate-100 truncate">
+          <h1 className="font-display text-sm sm:text-base font-bold text-amber-100 truncate">
             <span className="lg:hidden">{titleObj.compact}</span>
             <span className="hidden lg:inline">{titleObj.full}</span>
           </h1>
-          <div className="hidden lg:flex items-center gap-2 text-xs text-slate-400 whitespace-nowrap">
-            <span className="font-mono tabular-nums text-slate-300">{formattedClock}</span>
+          <div className="hidden lg:flex items-center gap-2 text-xs text-violet-300/80 whitespace-nowrap">
+            <span className="font-mono tabular-nums text-teal-300">{formattedClock}</span>
             <span aria-hidden="true">·</span>
-            <span>{isRunning ? 'Simulation Running' : hasStarted ? 'Simulation Paused' : 'Simulation Ready'}</span>
-            <span aria-hidden="true">·</span>
-            <span>Simulated Data</span>
+            <span>{isRunning ? 'Running' : hasStarted ? 'Paused' : 'Ready'}</span>
           </div>
         </div>
       </div>
@@ -135,15 +133,15 @@ export const TopBar: React.FC = () => {
         </div>
 
         {/* Simulation Controls */}
-        <div className="flex items-center bg-[#0F172A] border border-slate-800 rounded-lg p-1 gap-1">
+        <div className="flex items-center bg-[#141133] border border-violet-500/25 rounded-lg p-1 gap-1">
           <button
             type="button"
             onClick={() => setIsRunning(!isRunning)}
             aria-label={isRunning ? 'Pause simulation' : hasStarted ? 'Resume simulation' : 'Start simulation'}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
               isRunning
-                ? 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
-                : 'bg-indigo-600 text-white hover:bg-indigo-500'
+                ? 'bg-rose-500/25 text-rose-200 hover:bg-rose-500/35'
+                : 'bg-gradient-to-r from-amber-400 to-orange-400 text-[#090717] hover:from-amber-300 hover:to-orange-300'
             }`}
           >
             {isRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}

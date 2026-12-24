@@ -34,6 +34,7 @@ import { computeLinePerformanceBreakdown } from '../../engine/analyticsEngine';
 import { SUBSYSTEM_CATEGORY_LABELS } from '../../engine/predictiveEngine';
 import { AssetStatus, SubsystemCategory } from '../../types/metro';
 import { AnimatedCounter } from '../AnimatedCounter';
+import { LiveCorridorPulseBars, LiveMovingTelemetryChart } from '../DynamicLiveCharts';
 import { StatusLabel } from '../StatusText';
 
 function nodeColorHex(status: AssetStatus): string {
@@ -180,21 +181,14 @@ export const ExecutiveDashboard: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Scenario Context Header Strip */}
-      <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div className="space-y-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-            <span className="font-medium text-blue-400">Simulated Metro Operations</span>
-            <span aria-hidden="true">·</span>
-            <span className="text-slate-200 font-medium">{activeScenario.name}</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums">Tick #{metrics.tickCount}</span>
-            <span aria-hidden="true">·</span>
-            <span>Synthetic Data Model</span>
+      {/* Scenario Context Header Strip (decluttered) */}
+      <div className="bg-[#12102B]/90 border border-violet-500/25 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 backdrop-blur-md">
+        <div className="space-y-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-semibold text-amber-300">{activeScenario.name}</span>
+            <span aria-hidden="true" className="text-violet-500">·</span>
+            <span className="font-mono tabular-nums text-teal-300">Tick #{metrics.tickCount}</span>
           </div>
-          <p className="text-sm text-slate-300 max-w-3xl leading-relaxed">
-            {activeScenario.description}
-          </p>
           <div className="lg:hidden pt-1">
             <label htmlFor="mobile-scenario-select" className="sr-only">
               Select scenario
@@ -206,7 +200,7 @@ export const ExecutiveDashboard: React.FC = () => {
                 selectScenario(e.target.value);
                 notify('info', 'Scenario updated');
               }}
-              className="w-full h-9 px-3 rounded-lg bg-[#080E1C] border border-slate-700 text-xs font-medium text-slate-200"
+              className="w-full h-9 px-3 rounded-lg bg-[#0B0A1D] border border-violet-500/30 text-xs font-medium text-violet-100"
             >
               {scenarios.map((sc) => (
                 <option key={sc.id} value={sc.id}>
@@ -221,22 +215,22 @@ export const ExecutiveDashboard: React.FC = () => {
           <button
             type="button"
             onClick={() => setActiveModule('twin')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-700/90 text-xs font-medium text-slate-200 hover:bg-slate-800/80 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-violet-600/25 hover:bg-violet-500/35 border border-violet-400/40 text-xs font-medium text-violet-100 transition-colors whitespace-nowrap shrink-0"
           >
-            <Network className="w-3.5 h-3.5 text-blue-400" />
-            <span>Open Digital Twin</span>
+            <Network className="w-3.5 h-3.5 text-teal-300" />
+            <span>Digital Twin</span>
           </button>
           <button
             type="button"
             onClick={handleApplyTop}
             disabled={appliedStrategyIds.length >= 3}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 disabled:opacity-50 text-xs font-medium text-white transition-all whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 via-orange-400 to-rose-400 hover:from-amber-300 hover:to-rose-300 disabled:opacity-50 text-xs font-semibold text-[#090717] transition-all whitespace-nowrap shrink-0"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>
               {appliedStrategyIds.length > 0
-                ? `${appliedStrategyIds.length} Strategies Active`
-                : 'Apply Adaptive Dispatch'}
+                ? `${appliedStrategyIds.length} Active`
+                : 'Adaptive Dispatch'}
             </span>
           </button>
         </div>
@@ -249,122 +243,126 @@ export const ExecutiveDashboard: React.FC = () => {
         transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
         className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3.5"
       >
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5 hover:border-cyan-500/30 transition-colors">
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
-            <span className="truncate">Total Stations</span>
-            <Building2 className="w-4 h-4 text-cyan-400 shrink-0" />
+        <div className="bg-[#12102B]/90 border border-teal-400/25 rounded-2xl p-4 space-y-1.5 backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2 text-xs text-teal-300">
+            <span className="truncate font-medium">Stations</span>
+            <Building2 className="w-4 h-4 shrink-0" />
           </div>
-          <div className="font-mono tabular-nums text-2xl font-semibold text-slate-50 leading-none">
+          <div className="font-mono tabular-nums text-2xl font-bold text-slate-50 leading-none">
             <AnimatedCounter value={stations.length} duration={650} />
           </div>
-          <div className="text-[11px] text-slate-400 truncate">
-            {interchangeCount} interchanges · {lines.length} lines
+          <div className="text-[11px] text-teal-200/70 truncate">
+            {interchangeCount} hubs · {lines.length} lines
           </div>
         </div>
 
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5 hover:border-indigo-500/30 transition-colors">
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
-            <span className="truncate">Active Trains</span>
-            <TrainFront className="w-4 h-4 text-indigo-400 shrink-0" />
+        <div className="bg-[#12102B]/90 border border-amber-400/25 rounded-2xl p-4 space-y-1.5 backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2 text-xs text-amber-300">
+            <span className="truncate font-medium">Active Trains</span>
+            <TrainFront className="w-4 h-4 shrink-0" />
           </div>
-          <div className="font-mono tabular-nums text-2xl font-semibold text-slate-50 leading-none">
+          <div className="font-mono tabular-nums text-2xl font-bold text-amber-200 leading-none">
             <AnimatedCounter value={metrics.activeTrains} duration={650} />
           </div>
-          <div className="text-[11px] font-mono tabular-nums text-slate-400">
-            {metrics.activeTrains - metrics.delayedTrains} on time · {metrics.delayedTrains} late
+          <div className="text-[11px] font-mono tabular-nums text-amber-200/70">
+            {metrics.activeTrains - metrics.delayedTrains} ok · {metrics.delayedTrains} late
           </div>
         </div>
 
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5 hover:border-purple-500/30 transition-colors">
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
-            <span className="truncate">Passengers in Net</span>
-            <Users className="w-4 h-4 text-purple-400 shrink-0" />
+        <div className="bg-[#12102B]/90 border border-violet-400/25 rounded-2xl p-4 space-y-1.5 backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2 text-xs text-violet-300">
+            <span className="truncate font-medium">Passengers</span>
+            <Users className="w-4 h-4 shrink-0" />
           </div>
-          <div className="font-mono tabular-nums text-2xl font-semibold text-slate-50 leading-none">
+          <div className="font-mono tabular-nums text-2xl font-bold text-violet-100 leading-none">
             <AnimatedCounter value={totalPassengersInNetwork} duration={750} />
           </div>
-          <div className="text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap">
-            {(metrics.totalPassengersWaiting / 1000).toFixed(1)}k wait / {(metrics.totalPassengersOnboard / 1000).toFixed(1)}k on
+          <div className="text-[11px] font-mono tabular-nums text-violet-200/70 whitespace-nowrap">
+            {(metrics.totalPassengersWaiting / 1000).toFixed(1)}k wait
           </div>
         </div>
 
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5 hover:border-sky-500/30 transition-colors">
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
-            <span className="truncate">Avg Wait Time</span>
-            <Clock className="w-4 h-4 text-sky-400 shrink-0" />
+        <div className="bg-[#12102B]/90 border border-sky-400/25 rounded-2xl p-4 space-y-1.5 backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2 text-xs text-sky-300">
+            <span className="truncate font-medium">Avg Wait</span>
+            <Clock className="w-4 h-4 shrink-0" />
           </div>
-          <div className="font-mono tabular-nums text-2xl font-semibold text-slate-50 leading-none">
+          <div className="font-mono tabular-nums text-2xl font-bold text-sky-200 leading-none">
             <AnimatedCounter value={metrics.avgWaitTimeMin} decimals={2} duration={650} />
-            <span className="text-xs font-normal text-slate-400 ml-1">min</span>
+            <span className="text-xs font-normal text-sky-300/80 ml-1">m</span>
           </div>
-          <div className="text-[11px] font-mono tabular-nums text-slate-400 truncate">
-            Baseline {metrics.baselineWaitTimeMin.toFixed(2)} min
+          <div className="text-[11px] font-mono tabular-nums text-sky-200/70 truncate">
+            Base {metrics.baselineWaitTimeMin.toFixed(2)}m
           </div>
         </div>
 
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5 hover:border-emerald-500/30 transition-colors">
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
-            <span className="truncate">Net Availability</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+        <div className="bg-[#12102B]/90 border border-emerald-400/25 rounded-2xl p-4 space-y-1.5 backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2 text-xs text-emerald-300">
+            <span className="truncate font-medium">Availability</span>
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
           </div>
-          <div className="font-mono tabular-nums text-2xl font-semibold text-emerald-400 leading-none">
+          <div className="font-mono tabular-nums text-2xl font-bold text-emerald-300 leading-none">
             <AnimatedCounter value={metrics.networkAvailabilityPct} decimals={1} suffix="%" duration={650} />
           </div>
-          <div className="text-[11px] font-mono tabular-nums text-slate-400 truncate">
-            {openConnectionsCount}/{connections.length} links open
+          <div className="text-[11px] font-mono tabular-nums text-emerald-200/70 truncate">
+            {openConnectionsCount}/{connections.length} open
           </div>
         </div>
 
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5 hover:border-rose-500/30 transition-colors">
-          <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
-            <span className="truncate">Critical Alerts</span>
-            <ShieldAlert
-              className={`w-4 h-4 shrink-0 ${
-                criticalInfraCount + activeDisruptions.length > 0
-                  ? 'text-rose-400'
-                  : 'text-emerald-400'
-              }`}
-            />
+        <div className="bg-[#12102B]/90 border border-rose-400/25 rounded-2xl p-4 space-y-1.5 backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2 text-xs text-rose-300">
+            <span className="truncate font-medium">Alerts</span>
+            <ShieldAlert className="w-4 h-4 shrink-0" />
           </div>
-          <div
-            className={`font-mono tabular-nums text-2xl font-semibold leading-none ${
-              criticalInfraCount + activeDisruptions.length > 0
-                ? 'text-rose-400'
-                : 'text-emerald-400'
-            }`}
-          >
+          <div className="font-mono tabular-nums text-2xl font-bold text-rose-300 leading-none">
             <AnimatedCounter value={criticalInfraCount + activeDisruptions.length} duration={600} />
           </div>
-          <div className="text-[11px] font-mono tabular-nums text-slate-400">
-            {criticalInfraCount} infra · {activeDisruptions.length} live
+          <div className="text-[11px] font-mono tabular-nums text-rose-200/70">
+            {criticalInfraCount} risk · {activeDisruptions.length} live
           </div>
         </div>
       </motion.div>
 
+      {/* Dynamic Moving Charts Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        <div className="lg:col-span-8">
+          <LiveMovingTelemetryChart
+            baseLoadPct={metrics.networkLoadPct}
+            baseWaitMin={metrics.avgWaitTimeMin}
+            throughputPerHour={metrics.throughputPerHour}
+            height={210}
+            title="Live Moving Load, Flow & Wait Stream"
+          />
+        </div>
+        <div className="lg:col-span-4">
+          <LiveCorridorPulseBars lines={lineBreakdown} title="Corridor Pulse" />
+        </div>
+      </div>
+
       {/* Main Focal Row: Interactive Metro Overview Map + Passenger Demand & Wait Trajectory */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
         {/* Interactive Network Overview */}
-        <div className="xl:col-span-6 bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 flex flex-col gap-3">
+        <div className="xl:col-span-6 bg-[#12102B]/90 backdrop-blur-md border border-violet-500/25 rounded-xl p-5 flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="font-display text-sm font-semibold text-slate-100">
-                Interactive Metro Network Overview
+              <h2 className="font-display text-sm font-semibold text-teal-200">
+                Metro Network Overview
               </h2>
-              <p className="text-xs text-slate-400">
-                Live corridor positions & crowding status · Click any station to inspect
+              <p className="text-xs text-violet-200/70">
+                Click any station to inspect live telemetry
               </p>
             </div>
             <button
               type="button"
               onClick={() => setActiveModule('twin')}
-              className="text-xs font-medium text-blue-400 hover:text-blue-300 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+              className="text-xs font-medium text-amber-300 hover:text-amber-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <span>Full Map</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="flex-1 min-h-[260px] w-full bg-[#080E1C] border border-slate-800/70 rounded-lg overflow-hidden flex items-center justify-center">
+          <div className="flex-1 min-h-[260px] w-full bg-[#0B0A1D] border border-violet-500/20 rounded-lg overflow-hidden flex items-center justify-center">
             <svg
               viewBox="0 -10 1020 630"
               className="w-full h-full block select-none"
@@ -406,7 +404,7 @@ export const ExecutiveDashboard: React.FC = () => {
                   height={7}
                   rx={2}
                   fill={color}
-                  stroke="#080E1C"
+                  stroke="#0B0A1D"
                   strokeWidth={1.2}
                 >
                   <title>{`${train.code}: ${train.passengerLoad}/${train.capacity} pax`}</title>
@@ -453,7 +451,7 @@ export const ExecutiveDashboard: React.FC = () => {
                       cx={st.x}
                       cy={st.y}
                       r={st.isInterchange ? 10 : 7.5}
-                      fill="#080E1C"
+                      fill="#0B0A1D"
                       stroke={color}
                       strokeWidth={2.5}
                     />
@@ -466,7 +464,7 @@ export const ExecutiveDashboard: React.FC = () => {
                       fontSize="11"
                       fontWeight="600"
                       fontFamily="Plus Jakarta Sans, sans-serif"
-                      stroke="#080E1C"
+                      stroke="#0B0A1D"
                       strokeWidth={4}
                       paintOrder="stroke"
                     >
@@ -504,17 +502,17 @@ export const ExecutiveDashboard: React.FC = () => {
         </div>
 
         {/* Passenger Demand & Wait Time Chart */}
-        <div className="xl:col-span-6 bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 flex flex-col gap-3">
+        <div className="xl:col-span-6 bg-[#12102B]/90 backdrop-blur-md border border-violet-500/25 rounded-xl p-5 flex flex-col gap-3">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div>
-              <h2 className="font-display text-sm font-semibold text-slate-100">
-                Passenger Demand & Wait Time Trajectory
+              <h2 className="font-display text-sm font-semibold text-amber-200">
+                Demand & Wait Trajectory
               </h2>
-              <p className="text-xs text-slate-400">
-                Per-step network load (%) vs. average platform wait (min) · {history.length} samples
+              <p className="text-xs text-violet-200/70">
+                Load (%) vs. wait (min) · {history.length} samples
               </p>
             </div>
-            <span className="font-mono tabular-nums text-xs text-slate-400">
+            <span className="font-mono tabular-nums text-xs text-teal-300">
               {metrics.throughputPerHour.toLocaleString()} pax/h
             </span>
           </div>
@@ -524,25 +522,25 @@ export const ExecutiveDashboard: React.FC = () => {
               <AreaChart data={history} margin={{ top: 10, right: 14, left: -4, bottom: 4 }}>
                 <defs>
                   <linearGradient id="execLoadGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#6366F1" stopOpacity={0.34} />
-                    <stop offset="95%" stopColor="#6366F1" stopOpacity={0} />
+                    <stop offset="5%" stopColor="#2DD4BF" stopOpacity={0.38} />
+                    <stop offset="95%" stopColor="#2DD4BF" stopOpacity={0} />
                   </linearGradient>
                   <linearGradient id="execWaitGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#38BDF8" stopOpacity={0.28} />
-                    <stop offset="95%" stopColor="#38BDF8" stopOpacity={0} />
+                    <stop offset="5%" stopColor="#FBBF24" stopOpacity={0.32} />
+                    <stop offset="95%" stopColor="#FBBF24" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(167,139,250,0.16)" />
                 <XAxis
                   dataKey="timeLabel"
-                  stroke="#64748B"
-                  tick={{ fill: '#94A3B8', fontSize: 11 }}
+                  stroke="#A78BFA"
+                  tick={{ fill: '#C4B5FD', fontSize: 11 }}
                   tickLine={false}
                 />
                 <YAxis
                   yAxisId="left"
-                  stroke="#64748B"
-                  tick={{ fill: '#94A3B8', fontSize: 11 }}
+                  stroke="#2DD4BF"
+                  tick={{ fill: '#99F6E4', fontSize: 11 }}
                   tickLine={false}
                   tickFormatter={(v) => `${v}%`}
                   domain={[0, 110]}
@@ -550,19 +548,19 @@ export const ExecutiveDashboard: React.FC = () => {
                 <YAxis
                   yAxisId="right"
                   orientation="right"
-                  stroke="#64748B"
-                  tick={{ fill: '#94A3B8', fontSize: 11 }}
+                  stroke="#FBBF24"
+                  tick={{ fill: '#FDE68A', fontSize: 11 }}
                   tickLine={false}
                   tickFormatter={(v) => `${v}m`}
                   domain={[0, 12]}
                 />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: '#080E1C',
-                    borderColor: '#334155',
-                    borderRadius: '8px',
+                    backgroundColor: '#0C0A1E',
+                    borderColor: 'rgba(167,139,250,0.35)',
+                    borderRadius: '10px',
                     fontSize: '12px',
-                    color: '#E2E8F0',
+                    color: '#F5F3FF',
                   }}
                 />
                 <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '6px' }} />
@@ -571,8 +569,8 @@ export const ExecutiveDashboard: React.FC = () => {
                   type="monotone"
                   dataKey="networkLoadPct"
                   name="Network Load (%)"
-                  stroke="#818CF8"
-                  strokeWidth={2.2}
+                  stroke="#2DD4BF"
+                  strokeWidth={2.4}
                   fill="url(#execLoadGrad)"
                   isAnimationActive={false}
                 />
@@ -581,8 +579,8 @@ export const ExecutiveDashboard: React.FC = () => {
                   type="monotone"
                   dataKey="avgWaitTimeMin"
                   name="Avg Wait (min)"
-                  stroke="#38BDF8"
-                  strokeWidth={2.2}
+                  stroke="#FBBF24"
+                  strokeWidth={2.4}
                   fill="url(#execWaitGrad)"
                   isAnimationActive={false}
                 />
@@ -595,15 +593,15 @@ export const ExecutiveDashboard: React.FC = () => {
       {/* Operational Health Row: Station Congestion Ranking | Infrastructure Health Summary | Disruption Alerts & Predictive Risk */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Station Congestion Ranking */}
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 space-y-4">
+        <div className="bg-[#12102B]/90 backdrop-blur-md border border-teal-400/25 rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-sm font-semibold text-slate-100">
-              Station Congestion Ranking
+            <h2 className="font-display text-sm font-semibold text-teal-200">
+              Congestion Ranking
             </h2>
             <button
               type="button"
               onClick={() => setActiveModule('passengers')}
-              className="text-xs font-medium text-blue-400 hover:text-blue-300 whitespace-nowrap"
+              className="text-xs font-medium text-teal-300 hover:text-teal-200 whitespace-nowrap"
             >
               Flow Matrix
             </button>
@@ -614,7 +612,13 @@ export const ExecutiveDashboard: React.FC = () => {
                 (st.currentWaitingPassengers / Math.max(1, st.platformCapacity)) * 100
               );
               const barColor =
-                pct >= 90 ? 'bg-rose-500' : pct >= 75 ? 'bg-orange-500' : pct >= 55 ? 'bg-yellow-400' : 'bg-emerald-500';
+                pct >= 90
+                  ? 'bg-gradient-to-r from-rose-500 to-orange-400'
+                  : pct >= 75
+                    ? 'bg-gradient-to-r from-orange-500 to-amber-400'
+                    : pct >= 55
+                      ? 'bg-gradient-to-r from-amber-400 to-yellow-300'
+                      : 'bg-gradient-to-r from-teal-400 to-emerald-400';
               return (
                 <button
                   key={st.id}
@@ -626,14 +630,14 @@ export const ExecutiveDashboard: React.FC = () => {
                   className="w-full text-left space-y-1.5 group"
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-medium text-slate-200 group-hover:text-blue-300 transition-colors truncate">
+                    <span className="font-medium text-violet-50 group-hover:text-amber-300 transition-colors truncate">
                       {idx + 1}. {st.name}
                     </span>
-                    <span className="font-mono tabular-nums text-slate-300 shrink-0">
+                    <span className="font-mono tabular-nums text-teal-200 shrink-0">
                       {st.currentWaitingPassengers}/{st.platformCapacity} ({pct}%)
                     </span>
                   </div>
-                  <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+                  <div className="h-1.5 w-full bg-[#0B0A1D] rounded-full overflow-hidden">
                     <div
                       className={`h-full ${barColor} transition-all duration-300`}
                       style={{ width: `${Math.min(100, pct)}%` }}
@@ -646,15 +650,15 @@ export const ExecutiveDashboard: React.FC = () => {
         </div>
 
         {/* Infrastructure Health Summary */}
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 space-y-4">
+        <div className="bg-[#12102B]/90 backdrop-blur-md border border-violet-400/25 rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-sm font-semibold text-slate-100">
-              Infrastructure Health Summary
+            <h2 className="font-display text-sm font-semibold text-violet-200">
+              Asset Health
             </h2>
             <button
               type="button"
               onClick={() => setActiveModule('predictive')}
-              className="text-xs font-medium text-blue-400 hover:text-blue-300 whitespace-nowrap"
+              className="text-xs font-medium text-violet-300 hover:text-violet-200 whitespace-nowrap"
             >
               All Assets
             </button>
@@ -663,22 +667,22 @@ export const ExecutiveDashboard: React.FC = () => {
             {subsystemSummary.map((sub) => {
               const tone =
                 sub.avgCond >= 80
-                  ? 'bg-emerald-500'
+                  ? 'bg-gradient-to-r from-emerald-400 to-teal-300'
                   : sub.avgCond >= 68
-                    ? 'bg-amber-400'
-                    : 'bg-rose-500';
+                    ? 'bg-gradient-to-r from-amber-400 to-orange-400'
+                    : 'bg-gradient-to-r from-rose-500 to-pink-400';
               return (
                 <div key={sub.category} className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs gap-2">
-                    <span className="text-slate-200 font-medium truncate">{sub.label}</span>
-                    <span className="font-mono tabular-nums text-slate-300 shrink-0">
-                      {sub.avgCond}% avg ·{' '}
-                      <span className={sub.flagged > 0 ? 'text-amber-300' : 'text-emerald-400'}>
+                    <span className="text-violet-50 font-medium truncate">{sub.label}</span>
+                    <span className="font-mono tabular-nums text-violet-200 shrink-0">
+                      {sub.avgCond}% ·{' '}
+                      <span className={sub.flagged > 0 ? 'text-amber-300' : 'text-emerald-300'}>
                         {sub.flagged} flagged
                       </span>
                     </span>
                   </div>
-                  <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+                  <div className="h-1.5 w-full bg-[#0B0A1D] rounded-full overflow-hidden">
                     <div className={`h-full ${tone}`} style={{ width: `${sub.avgCond}%` }} />
                   </div>
                 </div>
@@ -688,15 +692,15 @@ export const ExecutiveDashboard: React.FC = () => {
         </div>
 
         {/* Disruption Alerts & Predictive Risk Overview */}
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 space-y-4">
+        <div className="bg-[#12102B]/90 backdrop-blur-md border border-rose-400/25 rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-sm font-semibold text-slate-100">
-              Disruption Alerts & Risk Watchlist
+            <h2 className="font-display text-sm font-semibold text-rose-200">
+              Alerts & Risk Watchlist
             </h2>
             <button
               type="button"
               onClick={() => setActiveModule('disruptions')}
-              className="text-xs font-medium text-blue-400 hover:text-blue-300 whitespace-nowrap"
+              className="text-xs font-medium text-rose-300 hover:text-rose-200 whitespace-nowrap"
             >
               Simulator
             </button>
@@ -750,15 +754,15 @@ export const ExecutiveDashboard: React.FC = () => {
       {/* Decision Support Row: Adaptive Recommendations | Recent Activity | AI Advisor */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Adaptive Optimization Recommendations */}
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 space-y-4">
+        <div className="bg-[#12102B]/90 backdrop-blur-md border border-amber-400/25 rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-sm font-semibold text-slate-100">
-              Adaptive Recommendations
+            <h2 className="font-display text-sm font-semibold text-amber-200">
+              Adaptive Actions
             </h2>
             <button
               type="button"
               onClick={() => setActiveModule('optimization')}
-              className="text-xs font-medium text-blue-400 hover:text-blue-300 whitespace-nowrap"
+              className="text-xs font-medium text-amber-300 hover:text-amber-200 whitespace-nowrap"
             >
               What-If Lab
             </button>
@@ -767,12 +771,12 @@ export const ExecutiveDashboard: React.FC = () => {
             {topStrategies.map((st) => (
               <div
                 key={st.id}
-                className="bg-[#080E1C] border border-slate-800/80 rounded-lg p-3 space-y-2"
+                className="bg-[#0B0A1D] border border-violet-500/20 rounded-lg p-3 space-y-2"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 space-y-0.5">
-                    <div className="text-xs font-medium text-slate-100 leading-snug">{st.title}</div>
-                    <div className="text-[11px] font-mono tabular-nums text-emerald-400">
+                    <div className="text-xs font-medium text-violet-50 leading-snug">{st.title}</div>
+                    <div className="text-[11px] font-mono tabular-nums text-emerald-300">
                       -{st.estimatedWaitReductionPct}% wait · -{st.estimatedCrowdingReductionPct}% crowd
                     </div>
                   </div>
@@ -787,10 +791,10 @@ export const ExecutiveDashboard: React.FC = () => {
                         st.title
                       );
                     }}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap shrink-0 transition-all ${
                       st.applied
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35'
-                        : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                        ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                        : 'bg-gradient-to-r from-amber-400 to-orange-400 hover:brightness-110 text-[#090717]'
                     }`}
                   >
                     {st.applied && <Check className="w-3 h-3" />}
@@ -803,33 +807,33 @@ export const ExecutiveDashboard: React.FC = () => {
         </div>
 
         {/* Recent Simulation Activity */}
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 space-y-4">
+        <div className="bg-[#12102B]/90 backdrop-blur-md border border-sky-400/25 rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-sm font-semibold text-slate-100 flex items-center gap-2">
-              <History className="w-4 h-4 text-slate-400" />
-              <span>Recent Simulation Activity</span>
+            <h2 className="font-display text-sm font-semibold text-sky-200 flex items-center gap-2">
+              <History className="w-4 h-4 text-sky-300" />
+              <span>Live Activity</span>
             </h2>
-            <span className="font-mono tabular-nums text-[11px] text-slate-400">
+            <span className="font-mono tabular-nums text-[11px] text-sky-300/80">
               {activityLog.length} events
             </span>
           </div>
-          <div className="divide-y divide-slate-800/70 max-h-56 overflow-y-auto pr-1">
+          <div className="divide-y divide-violet-500/15 max-h-56 overflow-y-auto pr-1">
             {activityLog.slice(0, 6).map((entry) => {
               const tone =
                 entry.category === 'disruption'
-                  ? 'text-rose-400'
+                  ? 'text-rose-300'
                   : entry.category === 'optimization'
-                    ? 'text-emerald-400'
+                    ? 'text-emerald-300'
                     : entry.category === 'maintenance'
-                      ? 'text-amber-400'
-                      : 'text-blue-400';
+                      ? 'text-amber-300'
+                      : 'text-teal-300';
               return (
                 <div key={entry.id} className="py-2 first:pt-0 last:pb-0 space-y-0.5 text-xs">
                   <div className="flex items-center justify-between gap-2 text-[11px]">
                     <span className={`font-medium capitalize ${tone}`}>{entry.category}</span>
-                    <span className="font-mono tabular-nums text-slate-500">{entry.timeLabel}</span>
+                    <span className="font-mono tabular-nums text-violet-300/70">{entry.timeLabel}</span>
                   </div>
-                  <p className="text-slate-300 leading-snug">{entry.message}</p>
+                  <p className="text-violet-100/90 leading-snug">{entry.message}</p>
                 </div>
               );
             })}
@@ -837,46 +841,45 @@ export const ExecutiveDashboard: React.FC = () => {
         </div>
 
         {/* AI Operations Advisor */}
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 flex flex-col justify-between gap-4">
+        <div className="bg-[#12102B]/90 backdrop-blur-md border border-fuchsia-400/30 rounded-xl p-5 flex flex-col justify-between gap-4">
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <BrainCircuit className="w-4 h-4 text-purple-400 shrink-0" />
-                <h2 className="font-display text-sm font-semibold text-slate-100 whitespace-nowrap truncate">
-                  AI Operations Advisor
+                <BrainCircuit className="w-4 h-4 text-fuchsia-300 shrink-0" />
+                <h2 className="font-display text-sm font-semibold text-aurora-amber-rose whitespace-nowrap truncate">
+                  AI Advisor
                 </h2>
               </div>
-              <Activity className="w-4 h-4 text-slate-600 shrink-0" />
+              <Activity className="w-4 h-4 text-fuchsia-400/60 shrink-0" />
             </div>
 
             {aiError && (
-              <div className="p-3 rounded-lg bg-amber-950/30 border border-amber-800/50 text-xs text-amber-200 leading-relaxed">
+              <div className="p-3 rounded-lg bg-amber-950/35 border border-amber-500/40 text-xs text-amber-200 leading-relaxed">
                 {aiError}
               </div>
             )}
 
             {!aiBriefing && !aiError && (
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Synthesizes current simulated telemetry, predictive risk alerts, active incidents, and{' '}
-                {strategies.length} optimization strategies into an operator command briefing.
+              <p className="text-xs text-violet-200/75 leading-relaxed">
+                Instant executive briefing across {strategies.length} adaptive actions.
               </p>
             )}
 
             {aiBriefing && (
               <div className="space-y-2.5">
-                <p className="text-xs text-slate-200 leading-relaxed">
+                <p className="text-xs text-violet-50 leading-relaxed">
                   {aiBriefing.executiveSummary}
                 </p>
                 <div className="space-y-1.5">
                   {aiBriefing.priorityActions.slice(0, 2).map((act, idx) => (
                     <div
                       key={idx}
-                      className="text-xs bg-[#080E1C] border border-slate-800 rounded-lg p-2.5 space-y-0.5"
+                      className="text-xs bg-[#0B0A1D] border border-violet-500/25 rounded-lg p-2.5 space-y-0.5"
                     >
-                      <div className="font-medium text-blue-300">
+                      <div className="font-medium text-amber-300">
                         {act.priority} · {act.action}
                       </div>
-                      <div className="text-slate-400 text-[11px]">{act.expectedImpact}</div>
+                      <div className="text-violet-200/75 text-[11px]">{act.expectedImpact}</div>
                     </div>
                   ))}
                 </div>
@@ -888,11 +891,11 @@ export const ExecutiveDashboard: React.FC = () => {
             type="button"
             onClick={requestAiBriefing}
             disabled={aiLoading}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 disabled:opacity-60 text-xs font-medium text-white transition-all whitespace-nowrap"
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-gradient-to-r from-amber-400 via-orange-400 to-rose-400 hover:brightness-110 disabled:opacity-60 text-xs font-semibold text-[#090717] transition-all whitespace-nowrap cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${aiLoading ? 'animate-spin' : ''}`} />
             <span>
-              {aiLoading ? 'Generating Briefing...' : aiBriefing ? 'Refresh Command Briefing' : 'Generate Command Briefing'}
+              {aiLoading ? 'Generating...' : aiBriefing ? 'Refresh Briefing' : 'Generate Briefing'}
             </span>
           </button>
         </div>

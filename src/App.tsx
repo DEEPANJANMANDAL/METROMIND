@@ -6,6 +6,7 @@ import { LandingPage } from './components/LandingPage';
 import { NotificationDrawer } from './components/NotificationDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
+import { SparkleBackdrop } from './components/SparkleBackdrop';
 import { ToastViewport } from './components/ToastViewport';
 import { TopBar } from './components/TopBar';
 import { MetroProvider, useMetro } from './context/MetroContext';
@@ -87,61 +88,65 @@ const CommandWorkspace: React.FC = () => {
   };
 
   return (
-    <AnimatePresence mode="wait">
-      {showLanding ? (
-        <motion.div
-          key="landing"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-        >
-          <LandingPage onEnterConsole={handleEnterConsole} />
-        </motion.div>
-      ) : (
-        <motion.div
-          key="console"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-          className="min-h-screen bg-[#060B16] text-slate-100 flex"
-        >
-          <Sidebar onOpenLanding={() => setShowLanding(true)} />
-          <div className="flex-1 min-w-0 flex flex-col">
-            <TopBar />
-            <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto overflow-x-hidden">
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={activeModule}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                >
-                  <Suspense fallback={<ModuleLoadingFallback />}>
-                    {activeModule === 'overview' && <ExecutiveDashboard />}
-                    {activeModule === 'twin' && <NetworkDigitalTwin />}
-                    {activeModule === 'predictive' && <PredictiveIntelligence />}
-                    {activeModule === 'passengers' && <PassengerFlowView />}
-                    {activeModule === 'disruptions' && <DisruptionSimulatorView />}
-                    {activeModule === 'optimization' && <OptimizationView />}
-                    {activeModule === 'assistant' && <AiAssistantView />}
-                    {activeModule === 'analytics' && <AnalyticsView />}
-                    {activeModule === 'reports' && <ReportsScenariosView />}
-                    {activeModule === 'demo' && <DemoPresentationView />}
-                  </Suspense>
-                </motion.div>
-              </AnimatePresence>
-            </main>
-          </div>
-          <NotificationDrawer />
-          <SettingsModal />
-          <ConfirmModal />
-          <ToastViewport />
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <div className="relative min-h-screen bg-[#070614]">
+      <SparkleBackdrop />
+      <AnimatePresence mode="wait">
+        {showLanding ? (
+          <motion.div
+            key="landing"
+            className="relative z-10"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <LandingPage onEnterConsole={handleEnterConsole} />
+          </motion.div>
+        ) : (
+          <motion.div
+            key="console"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+            className="relative z-10 min-h-screen text-violet-50 flex"
+          >
+            <Sidebar onOpenLanding={() => setShowLanding(true)} />
+            <div className="flex-1 min-w-0 flex flex-col">
+              <TopBar />
+              <main className="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto overflow-x-hidden">
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={activeModule}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                  >
+                    <Suspense fallback={<ModuleLoadingFallback />}>
+                      {activeModule === 'overview' && <ExecutiveDashboard />}
+                      {activeModule === 'twin' && <NetworkDigitalTwin />}
+                      {activeModule === 'predictive' && <PredictiveIntelligence />}
+                      {activeModule === 'passengers' && <PassengerFlowView />}
+                      {activeModule === 'disruptions' && <DisruptionSimulatorView />}
+                      {activeModule === 'optimization' && <OptimizationView />}
+                      {activeModule === 'assistant' && <AiAssistantView />}
+                      {activeModule === 'analytics' && <AnalyticsView />}
+                      {activeModule === 'reports' && <ReportsScenariosView />}
+                      {activeModule === 'demo' && <DemoPresentationView />}
+                    </Suspense>
+                  </motion.div>
+                </AnimatePresence>
+              </main>
+            </div>
+            <NotificationDrawer />
+            <SettingsModal />
+            <ConfirmModal />
+            <ToastViewport />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 };
 
