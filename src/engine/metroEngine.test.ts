@@ -7,9 +7,15 @@ import {
   createInitialTrains,
 } from '../data/metroNetworkSeed';
 import {
+  buildInfrastructureAssetCatalog,
+  computeAssetDisruptionForecasts,
   computeStationFailurePrediction,
+  detectInfrastructureAnomalies,
   evaluateAllFailurePredictions,
+  generateMaintenanceRecommendations,
+  trainAndEvaluateFailureClassifier,
 } from './predictiveEngine';
+import { answerCopilotQuestionDeterministically } from './copilotEngine';
 import { simulateDisruptionCascade } from './disruptionEngine';
 import {
   buildBaselineVsOptimizedProjection,
@@ -249,3 +255,165 @@ test('unavailable corridor prevents train entry, lowers availability, and recove
   const recovered = stepSimulation(reopenedState, 0.5);
   assert.equal(recovered.metrics.networkAvailabilityPct, 100);
 });
+
+test('5-category subsystem catalog, held-out validation metrics, and 5-type anomaly detection', () => {
+  const classifier = trainAndEvaluateFailureClassifier();
+  const vm = classifier.metrics;
+  assert.equal(vm.trainSamplesCount + vm.testSamplesCount, vm.datasetSize);
+  assert.equal(
+    vm.truePositives + vm.falsePositives + vm.trueNegatives + vm.falseNegatives,
+    vm.testSamplesCount
+  );
+  assert.ok(vm.precision > 0 && vm.precision <= 1);
+  assert.ok(vm.recall > 0 && vm.recall <= 1);
+  assert.ok(vm.f1Score > 0 && vm.f1Score <= 1);
+  assert.ok(vm.falsePositiveRate >= 0 && vm.falsePositiveRate < 1);
+  assert.ok(vm.falseNegativeRate >= 0 && vm.falseNegativeRate < 1);
+  assert.ok(vm.limitationsDisclosure.toLowerCase().includes('synthetic'));
+
+  const trains = createInitialTrains(INITIAL_LINES);
+  const assets = buildInfrastructureAssetCatalog(
+    INITIAL_STATIONS,
+    INITIAL_CONNECTIONS,
+    trains,
+    [],
+    8 * 60 + 20
+  );
+
+  const categories = new Set(assets.map((a) => a.category));
+  assert.deepEqual(
+    Array.from(categories).sort(),
+    [
+      'electrical_power',
+      'signalling_system',
+      'station_equipment',
+      'track_section',
+      'train_component',
+    ]
+  );
+
+  for (const a of assets) {
+    assert.ok(a.historicalReadings.length === 12);
+    assert.ok(a.maintenanceHistory.length >= 2);
+    assert.ok(a.operatingDurationHours > 0);
+    assert.ok(a.uncertaintyMarginPct >= 5);
+  }
+
+  // Missing sensor widens uncertainty compared to healthy live sensor asset
+  const missingSensorAsset = assets.find((a) =>
+    a.sensors.some((s) => s.status === 'missing')
+  )!;
+  const healthyAsset = assets[assets.length - 1];
+  assert.ok(missingSensorAsset.uncertaintyMarginPct > healthyAsset.uncertaintyMarginPct);
+
+  const anomalies = detectInfrastructureAnomalies(assets);
+  const anomalyTypes = new Set(anomalies.map((an) => an.anomalyType));
+  assert.deepEqual(
+    Array.from(anomalyTypes).sort(),
+    [
+      'delayed_update',
+      'gradual_deterioration',
+      'missing_reading',
+      'sudden_change',
+      'unusual_pattern',
+    ]
+  );
+  for (const anom of anomalies) {
+    assert.ok(anom.explanation.length > 15);
+    assert.ok(anom.abnormalValue.length > 0);
+  }
+});
+
+test('disruption forecasting, human maintenance approval workflow, and grounded MetroMind Copilot', () => {
+  const initialTrains = createInitialTrains(INITIAL_LINES);
+  const state: SimulationState = {
+    simTimeMin: 8 * 60 + 20,
+    tickCount: 4,
+    demandMultiplier: 1.35,
+    demandPeriod: 'morning_peak',
+    transferIntensity: 1.15,
+    seed: 202604,
+    totalPassengersTransported: 1200,
+    lines: INITIAL_LINES,
+    stations: INITIAL_STATIONS,
+    connections: INITIAL_CONNECTIONS,
+    trains: initialTrains,
+    disruptions: [],
+    appliedStrategyIds: [],
+  };
+
+  const simRes = stepSimulation(state, 0.5);
+  const assets = buildInfrastructureAssetCatalog(
+    simRes.nextState.stations,
+    simRes.nextState.connections,
+    simRes.nextState.trains,
+    simRes.nextState.disruptions,
+    simRes.nextState.simTimeMin
+  );
+  const anomalies = detectInfrastructureAnomalies(assets);
+  const forecasts = computeAssetDisruptionForecasts(
+    assets,
+    simRes.nextState.stations,
+    simRes.nextState.connections,
+    simRes.nextState.trains,
+    simRes.nextState.lines
+  );
+  assert.ok(forecasts.length >= 2);
+  assert.ok(forecasts[0].affectedTrainCodes.length >= 1);
+  assert.ok(forecasts[0].estimatedAffectedPassengers > 0);
+
+  const recsPending = generateMaintenanceRecommendations(assets, anomalies, forecasts, {});
+  assert.ok(recsPending.length >= 3);
+  assert.ok(recsPending.every((r) => r.approvalStatus === 'pending' && r.requiresHumanApproval));
+
+  const targetRec = recsPending[0];
+  const recsApproved = generateMaintenanceRecommendations(assets, anomalies, forecasts, {
+    [targetRec.id]: 'approved',
+  });
+  assert.equal(recsApproved.find((r) => r.id === targetRec.id)?.approvalStatus, 'approved');
+
+  const strategies = computeOptimizationStrategies(
+    simRes.nextState.lines,
+    simRes.nextState.stations,
+    simRes.nextState.trains,
+    simRes.nextState.disruptions,
+    simRes.predictions,
+    []
+  );
+
+  const ctx = {
+    metrics: simRes.metrics,
+    stations: simRes.nextState.stations,
+    connections: simRes.nextState.connections,
+    lines: simRes.nextState.lines,
+    trains: simRes.nextState.trains,
+    disruptions: simRes.nextState.disruptions,
+    assets,
+    anomalies,
+    forecasts,
+    recommendations: recsPending,
+    strategies,
+  };
+
+  const congestionAns = answerCopilotQuestionDeterministically(
+    'Which station currently has the highest congestion?',
+    ctx
+  );
+  assert.equal(congestionAns.intent, 'highest_congestion');
+  assert.ok(congestionAns.facts.length >= 3);
+
+  const st5Ans = answerCopilotQuestionDeterministically(
+    'Why is Station 5 experiencing delays?',
+    ctx
+  );
+  assert.equal(st5Ans.intent, 'station_delay_diagnostics');
+  assert.ok(st5Ans.headline.includes('Harborfront'));
+
+  const closureAns = answerCopilotQuestionDeterministically(
+    'What happens if connection M1-03 becomes unavailable?',
+    ctx
+  );
+  assert.equal(closureAns.intent, 'corridor_closure_impact');
+  assert.ok(closureAns.headline.includes('M1-03'));
+});
+

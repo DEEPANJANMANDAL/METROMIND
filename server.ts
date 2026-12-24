@@ -132,6 +132,86 @@ app.post('/api/ai/briefing', async (req, res) => {
   }
 });
 
+app.post('/api/ai/copilot', async (req, res) => {
+  try {
+    const body = req.body;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Request body must be a JSON object.' });
+      return;
+    }
+
+    const question = String(body.question ?? '').trim().slice(0, 500);
+    if (!question) {
+      res.status(400).json({ error: 'Question cannot be empty.' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured in Settings > Secrets. Showing verified calculated simulation metrics only.',
+      });
+      return;
+    }
+
+    const calculated = body.calculated ?? {};
+    const snapshot = body.snapshot ?? {};
+
+    const promptInput = [
+      `Operator Question: "${question}"`,
+      `Calculated Simulation Facts (authoritative ground truth — do NOT alter or invent any metric): ${JSON.stringify(calculated)}`,
+      `Additional Network Snapshot: ${JSON.stringify(snapshot)}`,
+      'Provide a concise, operator-grade explanation synthesizing these exact calculated findings, plus 2-3 immediate verification/mitigation steps requiring human approval where infrastructure maintenance is involved. Never claim real-world sensor access or invent unprovided numbers.',
+    ].join('\n\n');
+
+    const interaction = await ai.interactions.create({
+      model: 'gemini-4-hydrogen',
+      input: promptInput,
+      system_instruction:
+        'You are MetroMind Copilot, an AI operations assistant inside a simulated metro control center. You must distinguish clearly between heuristic predictive estimates and live simulation metrics, and you must NEVER fabricate metrics not present in the JSON payload.',
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            explanation: {
+              type: 'string',
+              description: '2-4 sentence grounded operational explanation answering the user question using only provided metrics.',
+            },
+            recommendedSteps: {
+              type: 'array',
+              items: { type: 'string' },
+              description: '2-3 concrete operator verification or service management steps.',
+            },
+          },
+          required: ['explanation', 'recommendedSteps'],
+        },
+      },
+    });
+
+    const rawText = interaction.output_text?.trim();
+    if (!rawText) {
+      res.status(502).json({ error: 'Empty response received from Gemini Interactions API.' });
+      return;
+    }
+
+    const parsed = JSON.parse(rawText);
+    res.json({
+      explanation: String(parsed.explanation ?? ''),
+      recommendedSteps: Array.isArray(parsed.recommendedSteps)
+        ? parsed.recommendedSteps.map(String).slice(0, 4)
+        : [],
+      generatedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to generate Copilot response.';
+    console.error('AI Copilot Error:', message);
+    res.status(500).json({ error: message });
+  }
+});
+
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 

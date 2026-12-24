@@ -14,8 +14,16 @@ import {
   getFailureModePenalties,
   simulateDisruptionCascade,
 } from '../engine/disruptionEngine';
+import { answerCopilotQuestionDeterministically } from '../engine/copilotEngine';
 import { computeOptimizationStrategies } from '../engine/optimizationEngine';
-import { evaluateAllFailurePredictions } from '../engine/predictiveEngine';
+import {
+  buildInfrastructureAssetCatalog,
+  computeAssetDisruptionForecasts,
+  detectInfrastructureAnomalies,
+  evaluateAllFailurePredictions,
+  generateMaintenanceRecommendations,
+  trainAndEvaluateFailureClassifier,
+} from '../engine/predictiveEngine';
 import {
   DEMAND_PERIOD_CONFIG,
   SimulationState,
@@ -46,11 +54,18 @@ import {
 import {
   AiOperationalBriefing,
   AlertNotification,
+  AssetDisruptionForecast,
+  CopilotExchange,
   DemandPeriod,
   DisruptionCascadeResult,
   DisruptionEvent,
   FailurePrediction,
+  InfrastructureAnomaly,
+  InfrastructureAssetRecord,
+  MaintenanceApprovalStatus,
+  MaintenanceRecommendation,
   MetroLine,
+  ModelValidationMetrics,
   NavigationModule,
   OperatorSettings,
   OptimizationReport,
@@ -150,6 +165,19 @@ interface MetroContextValue {
   aiLoading: boolean;
   aiError: string | null;
   requestAiBriefing: () => Promise<void>;
+
+  // Predictive Intelligence, Anomalies, Maintenance, Validation & Copilot
+  infrastructureAssets: InfrastructureAssetRecord[];
+  infrastructureAnomalies: InfrastructureAnomaly[];
+  disruptionForecasts: AssetDisruptionForecast[];
+  maintenanceRecommendations: MaintenanceRecommendation[];
+  modelValidation: ModelValidationMetrics;
+  updateMaintenanceApproval: (recId: string, status: MaintenanceApprovalStatus) => void;
+  disruptionDraft: DisruptionInput | null;
+  openInDisruptionSimulator: (input: DisruptionInput) => void;
+  clearDisruptionDraft: () => void;
+  copilotExchanges: CopilotExchange[];
+  askCopilot: (question: string) => Promise<void>;
 }
 
 const MetroContext = createContext<MetroContextValue | null>(null);
@@ -305,6 +333,13 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [aiBriefing, setAiBriefing] = useState<AiOperationalBriefing | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+
+  // Predictive Maintenance Approval Map, Disruption Prefill & Copilot State
+  const [maintenanceApprovals, setMaintenanceApprovals] = useState<
+    Record<string, MaintenanceApprovalStatus>
+  >({});
+  const [disruptionDraft, setDisruptionDraft] = useState<DisruptionInput | null>(null);
+  const [copilotExchanges, setCopilotExchanges] = useState<CopilotExchange[]>([]);
 
   const simStateRef = useRef(simState);
   simStateRef.current = simState;
@@ -841,6 +876,188 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [activeScenario.name, metrics, predictions, strategies]);
 
+  const modelValidation = useMemo(() => trainAndEvaluateFailureClassifier().metrics, []);
+
+  const infrastructureAssets = useMemo(
+    () =>
+      buildInfrastructureAssetCatalog(
+        simState.stations,
+        simState.connections,
+        simState.trains,
+        simState.disruptions,
+        simState.simTimeMin
+      ),
+    [
+      simState.stations,
+      simState.connections,
+      simState.trains,
+      simState.disruptions,
+      simState.simTimeMin,
+    ]
+  );
+
+  const infrastructureAnomalies = useMemo(
+    () => detectInfrastructureAnomalies(infrastructureAssets),
+    [infrastructureAssets]
+  );
+
+  const disruptionForecasts = useMemo(
+    () =>
+      computeAssetDisruptionForecasts(
+        infrastructureAssets,
+        simState.stations,
+        simState.connections,
+        simState.trains,
+        simState.lines
+      ),
+    [
+      infrastructureAssets,
+      simState.stations,
+      simState.connections,
+      simState.trains,
+      simState.lines,
+    ]
+  );
+
+  const maintenanceRecommendations = useMemo(
+    () =>
+      generateMaintenanceRecommendations(
+        infrastructureAssets,
+        infrastructureAnomalies,
+        disruptionForecasts,
+        maintenanceApprovals
+      ),
+    [infrastructureAssets, infrastructureAnomalies, disruptionForecasts, maintenanceApprovals]
+  );
+
+  const updateMaintenanceApproval = useCallback(
+    (recId: string, status: MaintenanceApprovalStatus) => {
+      setMaintenanceApprovals((prev) => ({ ...prev, [recId]: status }));
+    },
+    []
+  );
+
+  const openInDisruptionSimulator = useCallback(
+    (input: DisruptionInput) => {
+      setDisruptionDraft(input);
+      runCascadeAnalysis(input);
+      setActiveModule('disruptions');
+    },
+    [runCascadeAnalysis]
+  );
+
+  const clearDisruptionDraft = useCallback(() => {
+    setDisruptionDraft(null);
+  }, []);
+
+  const askCopilot = useCallback(
+    async (question: string) => {
+      const trimmed = question.trim();
+      if (!trimmed) return;
+
+      const calculated = answerCopilotQuestionDeterministically(trimmed, {
+        metrics,
+        stations: simStateRef.current.stations,
+        connections: simStateRef.current.connections,
+        lines: simStateRef.current.lines,
+        trains: simStateRef.current.trains,
+        disruptions: simStateRef.current.disruptions,
+        assets: infrastructureAssets,
+        anomalies: infrastructureAnomalies,
+        forecasts: disruptionForecasts,
+        recommendations: maintenanceRecommendations,
+        strategies,
+      });
+
+      const exchangeId = `COP-${Date.now()}`;
+      const newExchange: CopilotExchange = {
+        id: exchangeId,
+        question: trimmed,
+        askedAtLabel: metrics.timeLabel,
+        calculated,
+        aiExplanation: null,
+        aiActionPlan: [],
+        aiStatus: 'loading',
+      };
+
+      setCopilotExchanges((prev) => [newExchange, ...prev.slice(0, 9)]);
+
+      try {
+        const res = await fetch('/api/ai/copilot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            question: trimmed,
+            calculated,
+            snapshot: {
+              scenario: activeScenario.name,
+              timeLabel: metrics.timeLabel,
+              networkLoadPct: metrics.networkLoadPct,
+              avgWaitTimeMin: metrics.avgWaitTimeMin,
+              onTimePerformancePct: metrics.onTimePerformancePct,
+              delayedTrains: metrics.delayedTrains,
+              activeDisruptions: simStateRef.current.disruptions
+                .filter((d) => d.active)
+                .map((d) => d.title),
+            },
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setCopilotExchanges((prev) =>
+            prev.map((ex) =>
+              ex.id === exchangeId
+                ? {
+                    ...ex,
+                    aiStatus: res.status === 503 ? 'unavailable' : 'error',
+                    aiNotice: data.error || `AI endpoint returned HTTP ${res.status}`,
+                  }
+                : ex
+            )
+          );
+          return;
+        }
+
+        setCopilotExchanges((prev) =>
+          prev.map((ex) =>
+            ex.id === exchangeId
+              ? {
+                  ...ex,
+                  aiStatus: 'ready',
+                  aiExplanation: data.explanation ?? null,
+                  aiActionPlan: Array.isArray(data.recommendedSteps) ? data.recommendedSteps : [],
+                }
+              : ex
+          )
+        );
+      } catch (err) {
+        setCopilotExchanges((prev) =>
+          prev.map((ex) =>
+            ex.id === exchangeId
+              ? {
+                  ...ex,
+                  aiStatus: 'error',
+                  aiNotice:
+                    err instanceof Error
+                      ? err.message
+                      : 'Unable to reach AI Copilot synthesis endpoint.',
+                }
+              : ex
+          )
+        );
+      }
+    },
+    [
+      metrics,
+      infrastructureAssets,
+      infrastructureAnomalies,
+      disruptionForecasts,
+      maintenanceRecommendations,
+      strategies,
+      activeScenario.name,
+    ]
+  );
+
   const value: MetroContextValue = {
     activeModule,
     setActiveModule,
@@ -911,6 +1128,17 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     aiLoading,
     aiError,
     requestAiBriefing,
+    infrastructureAssets,
+    infrastructureAnomalies,
+    disruptionForecasts,
+    maintenanceRecommendations,
+    modelValidation,
+    updateMaintenanceApproval,
+    disruptionDraft,
+    openInDisruptionSimulator,
+    clearDisruptionDraft,
+    copilotExchanges,
+    askCopilot,
   };
 
   return <MetroContext.Provider value={value}>{children}</MetroContext.Provider>;

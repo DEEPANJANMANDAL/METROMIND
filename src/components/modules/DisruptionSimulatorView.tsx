@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Play, Trash2, Zap } from 'lucide-react';
 import {
   Area,
@@ -30,6 +30,8 @@ export const DisruptionSimulatorView: React.FC = () => {
     resolveDisruption,
     cascadeResult,
     runCascadeAnalysis,
+    disruptionDraft,
+    clearDisruptionDraft,
   } = useMetro();
 
   const [targetType, setTargetType] = useState<'connection' | 'station'>('connection');
@@ -37,6 +39,16 @@ export const DisruptionSimulatorView: React.FC = () => {
   const [failureMode, setFailureMode] = useState<FailureMode>('signal_fault');
   const [severity, setSeverity] = useState<1 | 2 | 3>(2);
   const [durationMin, setDurationMin] = useState<number>(45);
+
+  useEffect(() => {
+    if (!disruptionDraft) return;
+    setTargetType(disruptionDraft.targetType);
+    setTargetId(disruptionDraft.targetId);
+    setFailureMode(disruptionDraft.failureMode);
+    setSeverity(disruptionDraft.severity);
+    setDurationMin(disruptionDraft.durationMin);
+    clearDisruptionDraft();
+  }, [disruptionDraft, clearDisruptionDraft]);
 
   const stationNameMap = new Map(stations.map((s) => [s.id, s.name]));
   const activeDisruptions = disruptions.filter((d) => d.active);

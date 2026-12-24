@@ -312,3 +312,194 @@ export interface AiOperationalBriefing {
   passengerAdvisory: string;
   generatedAt: string;
 }
+
+export type SubsystemCategory =
+  | 'track_section'
+  | 'signalling_system'
+  | 'train_component'
+  | 'electrical_power'
+  | 'station_equipment';
+
+export type SensorDeliveryStatus = 'live' | 'delayed' | 'missing';
+
+export interface SimulatedSensorReading {
+  sensorId: string;
+  metricName: string;
+  unit: string;
+  value: number | null;
+  normalRange: string;
+  status: SensorDeliveryStatus;
+  latencySec: number;
+  lastUpdatedLabel: string;
+  isAbnormal: boolean;
+}
+
+export interface HistoricalConditionReading {
+  index: number;
+  label: string;
+  conditionScore: number;
+  temperatureC: number | null;
+  vibrationMmS: number | null;
+  powerStabilityPct: number | null;
+  latencySec: number;
+}
+
+export interface MaintenanceLogEntry {
+  id: string;
+  dateLabel: string;
+  workType: 'Preventive Inspection' | 'Corrective Repair' | 'Component Calibration' | 'Overhaul';
+  summary: string;
+  outcome: 'Cleared' | 'Monitoring Required' | 'Partial Mitigation';
+  technicianTeam: string;
+}
+
+export interface InfrastructureAssetRecord {
+  assetId: string;
+  assetCode: string;
+  assetName: string;
+  category: SubsystemCategory;
+  categoryLabel: string;
+  associatedLineId: string;
+  associatedStationId: string;
+  associatedConnectionId?: string;
+  associatedTrainId?: string;
+  currentConditionPct: number;
+  operatingDurationHours: number;
+  historicalFaultsCount: number;
+  daysSinceMaintenance: number;
+  recommendedIntervalDays: number;
+  conditionTrendPerDay: number;
+  heuristicRiskScorePct: number;
+  riskCategory: AssetStatus;
+  uncertaintyMarginPct: number;
+  confidenceLabel: 'Low' | 'Moderate' | 'Calibrated Heuristic';
+  estimatedRulHours: number;
+  inspectionPriority: 'P1 Urgent' | 'P2 High' | 'P3 Scheduled' | 'P4 Routine';
+  contributingFactors: {
+    factor: string;
+    contributionPct: number;
+    reading: string;
+  }[];
+  sensors: SimulatedSensorReading[];
+  historicalReadings: HistoricalConditionReading[];
+  maintenanceHistory: MaintenanceLogEntry[];
+  epistemicNote: string;
+}
+
+export type AnomalyCategory =
+  | 'sudden_change'
+  | 'gradual_deterioration'
+  | 'unusual_pattern'
+  | 'missing_reading'
+  | 'delayed_update';
+
+export interface InfrastructureAnomaly {
+  id: string;
+  assetId: string;
+  assetCode: string;
+  assetName: string;
+  category: SubsystemCategory;
+  anomalyType: AnomalyCategory;
+  anomalyLabel: string;
+  severity: 'warning' | 'critical';
+  detectedAtLabel: string;
+  readingIndex: number;
+  abnormalValue: string;
+  baselineExpected: string;
+  explanation: string;
+  recommendedCheck: string;
+}
+
+export interface AssetDisruptionForecast {
+  assetId: string;
+  assetCode: string;
+  assetName: string;
+  category: SubsystemCategory;
+  riskScorePct: number;
+  riskCategory: AssetStatus;
+  targetType: 'station' | 'connection';
+  targetId: string;
+  targetName: string;
+  suggestedFailureMode: FailureMode;
+  suggestedSeverity: 1 | 2 | 3;
+  operationalConsequence: string;
+  affectedTrainCodes: string[];
+  estimatedAffectedPassengers: number;
+  downstreamStationCount: number;
+  projectedMaxDelayMin: number;
+  downstreamStationNames: string[];
+}
+
+export type MaintenanceActionType =
+  | 'Schedule an inspection'
+  | 'Increase monitoring'
+  | 'Prioritise maintenance'
+  | 'Review abnormal sensor readings'
+  | 'Prepare an alternative service plan';
+
+export type MaintenanceApprovalStatus = 'pending' | 'approved' | 'deferred' | 'dispatched';
+
+export interface MaintenanceRecommendation {
+  id: string;
+  assetId: string;
+  assetCode: string;
+  assetName: string;
+  category: SubsystemCategory;
+  actionType: MaintenanceActionType;
+  priority: 'P1 Urgent' | 'P2 High' | 'P3 Scheduled';
+  riskScorePct: number;
+  uncertaintyMarginPct: number;
+  explanation: string;
+  expectedOperationalBenefit: string;
+  approvalStatus: MaintenanceApprovalStatus;
+  requiresHumanApproval: true;
+}
+
+export interface ModelValidationMetrics {
+  modelType: string;
+  datasetSize: number;
+  trainSamplesCount: number;
+  testSamplesCount: number;
+  positiveThresholdPct: number;
+  truePositives: number;
+  falsePositives: number;
+  trueNegatives: number;
+  falseNegatives: number;
+  precision: number;
+  recall: number;
+  f1Score: number;
+  falsePositiveRate: number;
+  falseNegativeRate: number;
+  accuracy: number;
+  limitationsDisclosure: string;
+}
+
+export interface CopilotCalculatedFacts {
+  intent:
+    | 'highest_congestion'
+    | 'highest_risk'
+    | 'station_delay_diagnostics'
+    | 'corridor_closure_impact'
+    | 'downstream_congestion'
+    | 'best_recommendation'
+    | 'network_summary';
+  headline: string;
+  facts: {
+    label: string;
+    value: string;
+    detail?: string;
+  }[];
+  evidenceSummary: string;
+}
+
+export interface CopilotExchange {
+  id: string;
+  question: string;
+  askedAtLabel: string;
+  calculated: CopilotCalculatedFacts;
+  aiExplanation: string | null;
+  aiActionPlan: string[];
+  aiStatus: 'loading' | 'ready' | 'unavailable' | 'error';
+  aiNotice?: string;
+}
+
