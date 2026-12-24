@@ -206,6 +206,7 @@ interface MetroContextValue {
   clearDisruptionDraft: () => void;
   copilotExchanges: CopilotExchange[];
   askCopilot: (question: string) => Promise<void>;
+  clearCopilotHistory: () => void;
   activityLog: ActivityLogEntry[];
   logActivity: (category: ActivityLogEntry['category'], message: string) => void;
 }
@@ -1258,14 +1259,34 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           return;
         }
 
+        const explanationText =
+          typeof data.explanation === 'string' ? data.explanation.trim() : '';
+        if (!explanationText) {
+          setCopilotExchanges((prev) =>
+            prev.map((ex) =>
+              ex.id === exchangeId
+                ? {
+                    ...ex,
+                    aiStatus: 'error',
+                    aiNotice:
+                      'AI synthesis returned an empty narrative. Verified calculated simulation facts remain displayed above.',
+                  }
+                : ex
+            )
+          );
+          return;
+        }
+
         setCopilotExchanges((prev) =>
           prev.map((ex) =>
             ex.id === exchangeId
               ? {
                   ...ex,
                   aiStatus: 'ready',
-                  aiExplanation: typeof data.explanation === 'string' ? data.explanation : null,
-                  aiActionPlan: Array.isArray(data.recommendedSteps) ? data.recommendedSteps.map(String) : [],
+                  aiExplanation: explanationText,
+                  aiActionPlan: Array.isArray(data.recommendedSteps)
+                    ? data.recommendedSteps.map(String).filter(Boolean)
+                    : [],
                 }
               : ex
           )
@@ -1387,6 +1408,7 @@ export const MetroProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     clearDisruptionDraft,
     copilotExchanges,
     askCopilot,
+    clearCopilotHistory: () => setCopilotExchanges([]),
     activityLog,
     logActivity,
   };

@@ -27,11 +27,13 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { motion } from 'framer-motion';
 import { useMetro } from '../../context/MetroContext';
 import { useUiFeedback } from '../../context/UiFeedbackContext';
 import { computeLinePerformanceBreakdown } from '../../engine/analyticsEngine';
 import { SUBSYSTEM_CATEGORY_LABELS } from '../../engine/predictiveEngine';
 import { AssetStatus, SubsystemCategory } from '../../types/metro';
+import { AnimatedCounter } from '../AnimatedCounter';
 import { StatusLabel } from '../StatusText';
 
 function nodeColorHex(status: AssetStatus): string {
@@ -193,7 +195,7 @@ export const ExecutiveDashboard: React.FC = () => {
           <p className="text-sm text-slate-300 max-w-3xl leading-relaxed">
             {activeScenario.description}
           </p>
-          <div className="md:hidden pt-1">
+          <div className="lg:hidden pt-1">
             <label htmlFor="mobile-scenario-select" className="sr-only">
               Select scenario
             </label>
@@ -241,53 +243,58 @@ export const ExecutiveDashboard: React.FC = () => {
       </div>
 
       {/* 6 Required Executive KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3.5">
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5">
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+        className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3.5"
+      >
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5 hover:border-cyan-500/30 transition-colors">
           <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
             <span className="truncate">Total Stations</span>
-            <Building2 className="w-4 h-4 text-blue-400 shrink-0" />
+            <Building2 className="w-4 h-4 text-cyan-400 shrink-0" />
           </div>
           <div className="font-mono tabular-nums text-2xl font-semibold text-slate-50 leading-none">
-            {stations.length}
+            <AnimatedCounter value={stations.length} duration={650} />
           </div>
           <div className="text-[11px] text-slate-400 truncate">
             {interchangeCount} interchanges · {lines.length} lines
           </div>
         </div>
 
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5">
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5 hover:border-indigo-500/30 transition-colors">
           <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
             <span className="truncate">Active Trains</span>
             <TrainFront className="w-4 h-4 text-indigo-400 shrink-0" />
           </div>
           <div className="font-mono tabular-nums text-2xl font-semibold text-slate-50 leading-none">
-            {metrics.activeTrains}
+            <AnimatedCounter value={metrics.activeTrains} duration={650} />
           </div>
           <div className="text-[11px] font-mono tabular-nums text-slate-400">
             {metrics.activeTrains - metrics.delayedTrains} on time · {metrics.delayedTrains} late
           </div>
         </div>
 
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5">
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5 hover:border-purple-500/30 transition-colors">
           <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
             <span className="truncate">Passengers in Net</span>
             <Users className="w-4 h-4 text-purple-400 shrink-0" />
           </div>
           <div className="font-mono tabular-nums text-2xl font-semibold text-slate-50 leading-none">
-            {totalPassengersInNetwork.toLocaleString()}
+            <AnimatedCounter value={totalPassengersInNetwork} duration={750} />
           </div>
           <div className="text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap">
             {(metrics.totalPassengersWaiting / 1000).toFixed(1)}k wait / {(metrics.totalPassengersOnboard / 1000).toFixed(1)}k on
           </div>
         </div>
 
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5">
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5 hover:border-sky-500/30 transition-colors">
           <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
             <span className="truncate">Avg Wait Time</span>
             <Clock className="w-4 h-4 text-sky-400 shrink-0" />
           </div>
           <div className="font-mono tabular-nums text-2xl font-semibold text-slate-50 leading-none">
-            {metrics.avgWaitTimeMin.toFixed(2)}
+            <AnimatedCounter value={metrics.avgWaitTimeMin} decimals={2} duration={650} />
             <span className="text-xs font-normal text-slate-400 ml-1">min</span>
           </div>
           <div className="text-[11px] font-mono tabular-nums text-slate-400 truncate">
@@ -295,20 +302,20 @@ export const ExecutiveDashboard: React.FC = () => {
           </div>
         </div>
 
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5">
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5 hover:border-emerald-500/30 transition-colors">
           <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
             <span className="truncate">Net Availability</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           </div>
           <div className="font-mono tabular-nums text-2xl font-semibold text-emerald-400 leading-none">
-            {metrics.networkAvailabilityPct.toFixed(1)}%
+            <AnimatedCounter value={metrics.networkAvailabilityPct} decimals={1} suffix="%" duration={650} />
           </div>
           <div className="text-[11px] font-mono tabular-nums text-slate-400 truncate">
             {openConnectionsCount}/{connections.length} links open
           </div>
         </div>
 
-        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5">
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1.5 hover:border-rose-500/30 transition-colors">
           <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
             <span className="truncate">Critical Alerts</span>
             <ShieldAlert
@@ -326,13 +333,13 @@ export const ExecutiveDashboard: React.FC = () => {
                 : 'text-emerald-400'
             }`}
           >
-            {criticalInfraCount + activeDisruptions.length}
+            <AnimatedCounter value={criticalInfraCount + activeDisruptions.length} duration={600} />
           </div>
           <div className="text-[11px] font-mono tabular-nums text-slate-400">
             {criticalInfraCount} infra · {activeDisruptions.length} live
           </div>
         </div>
-      </div>
+      </motion.div>
 
       {/* Main Focal Row: Interactive Metro Overview Map + Passenger Demand & Wait Trajectory */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">

@@ -20,6 +20,7 @@ const MODULE_TITLES: Record<string, { full: string; compact: string }> = {
   passengers: { full: 'Passenger Flow & Crowd Intelligence', compact: 'Crowd Flow' },
   disruptions: { full: 'Disruption & Cascading Impact Simulator', compact: 'Disruptions' },
   optimization: { full: 'Adaptive Service Optimization Engine', compact: 'Optimize' },
+  assistant: { full: 'AI Metro Assistant', compact: 'Assistant' },
   analytics: { full: 'Performance Comparison & Analytics', compact: 'Analytics' },
   reports: { full: 'Scenario Management & History', compact: 'Scenarios' },
   demo: { full: 'Guided Demo & System Architecture', compact: 'Demo' },
@@ -99,10 +100,10 @@ export const TopBar: React.FC = () => {
 
         <div className="min-w-0">
           <h1 className="font-display text-sm sm:text-base font-semibold text-slate-100 truncate">
-            <span className="sm:hidden">{titleObj.compact}</span>
-            <span className="hidden sm:inline">{titleObj.full}</span>
+            <span className="lg:hidden">{titleObj.compact}</span>
+            <span className="hidden lg:inline">{titleObj.full}</span>
           </h1>
-          <div className="hidden sm:flex items-center gap-2 text-xs text-slate-400">
+          <div className="hidden lg:flex items-center gap-2 text-xs text-slate-400 whitespace-nowrap">
             <span className="font-mono tabular-nums text-slate-300">{formattedClock}</span>
             <span aria-hidden="true">·</span>
             <span>{isRunning ? 'Simulation Running' : hasStarted ? 'Simulation Paused' : 'Simulation Ready'}</span>
@@ -115,7 +116,7 @@ export const TopBar: React.FC = () => {
       {/* Center/Right: Scenario selector + Sim controls + Alerts + Profile */}
       <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
         {/* Scenario selector */}
-        <div className="hidden md:flex items-center gap-2">
+        <div className="hidden lg:flex items-center gap-2">
           <label htmlFor="scenario-select" className="sr-only">
             Active simulation scenario
           </label>

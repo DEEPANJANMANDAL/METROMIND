@@ -12,6 +12,10 @@ import {
   Station,
   Train,
 } from '../types/metro';
+import {
+  buildHourlyDemandProfile,
+  computeLinePerformanceBreakdown,
+} from './analyticsEngine';
 import { simulateDisruptionCascade } from './disruptionEngine';
 
 export interface CopilotStateContext {
@@ -107,6 +111,186 @@ export function answerCopilotQuestionDeterministically(
   const rankedAssets = [...ctx.assets].sort(
     (a, b) => b.heuristicRiskScorePct - a.heuristicRiskScorePct
   );
+
+  // 0a. Active service disruptions / incidents overview
+  if (
+    (q.includes('disruption') || q.includes('incident') || q.includes('active outage')) &&
+    !q.includes('what happens if') &&
+    !q.includes('unavailable')
+  ) {
+    const activeIncidents = ctx.disruptions.filter((d) => d.active);
+    const closedCorridors = ctx.connections.filter((c) => c.operationalState === 'inactive');
+    const heldTrains = ctx.trains.filter((t) => t.status === 'held');
+
+    if (activeIncidents.length === 0 && closedCorridors.length === 0) {
+      return {
+        intent: 'active_disruptions',
+        headline: 'No Active Service Disruptions',
+        facts: [
+          {
+            label: 'Active Incidents',
+            value: '0 active',
+            detail: 'All scheduled corridors are open',
+          },
+          {
+            label: 'Network Availability',
+            value: `${ctx.metrics.networkAvailabilityPct.toFixed(1)}%`,
+            detail: `${ctx.connections.length} total track segments open`,
+          },
+          {
+            label: 'Held Consists',
+            value: `${heldTrains.length} trains`,
+            detail: `${ctx.metrics.delayedTrains}/${ctx.metrics.activeTrains} trains running behind schedule`,
+          },
+          {
+            label: 'Top Watch Item',
+            value: rankedAssets[0] ? `${rankedAssets[0].assetCode} (${rankedAssets[0].heuristicRiskScorePct}%)` : 'Nominal',
+            detail: rankedAssets[0]?.assetName ?? 'No elevated asset risk',
+          },
+        ],
+        evidenceSummary: `There are currently 0 active service disruptions and 0 closed corridors across the Meridian network (availability ${ctx.metrics.networkAvailabilityPct.toFixed(1)}%). Monitor ${rankedAssets[0]?.assetCode ?? 'priority assets'} for preventive maintenance.`,
+      };
+    }
+
+    const worst = [...activeIncidents].sort((a, b) => b.severity - a.severity)[0];
+    return {
+      intent: 'active_disruptions',
+      headline: `${activeIncidents.length} Active Disruption(s) · ${closedCorridors.length} Closed Segment(s)`,
+      facts: [
+        {
+          label: 'Active Incidents',
+          value: `${activeIncidents.length} active`,
+          detail: activeIncidents.slice(0, 3).map((d) => `${d.title} (L${d.severity})`).join(' | '),
+        },
+        {
+          label: 'Highest Severity',
+          value: worst ? `Level ${worst.severity} · ${worst.failureMode.replace(/_/g, ' ')}` : 'Corridor closure',
+          detail: worst ? `${worst.title} (${worst.durationMin}m)` : closedCorridors.map((c) => c.code).join(', '),
+        },
+        {
+          label: 'Closed Corridors',
+          value: `${closedCorridors.length} inactive`,
+          detail: closedCorridors.length > 0 ? closedCorridors.map((c) => c.code).join(', ') : 'None closed',
+        },
+        {
+          label: 'Service Impact',
+          value: `${ctx.metrics.delayedTrains} delayed · ${heldTrains.length} held`,
+          detail: `Network availability ${ctx.metrics.networkAvailabilityPct.toFixed(1)}% · Avg wait ${ctx.metrics.avgWaitTimeMin.toFixed(2)}m`,
+        },
+      ],
+      evidenceSummary: `Detected ${activeIncidents.length} active service disruption(s) and ${closedCorridors.length} closed corridor(s), causing ${ctx.metrics.delayedTrains} delayed consists and ${ctx.metrics.avgWaitTimeMin.toFixed(2)} min average passenger wait.`,
+    };
+  }
+
+  // 0b. Delayed routes / lines breakdown
+  if (
+    (q.includes('route') || q.includes('line') || q.includes('corridor')) &&
+    (q.includes('delay') || q.includes('slow') || q.includes('late') || q.includes('behind')) &&
+    findMentionedStations(q, ctx.stations).length === 0
+  ) {
+    const lineStats = computeLinePerformanceBreakdown(ctx.lines, ctx.stations, ctx.trains)
+      .sort((a, b) => b.avgDelaySec - a.avgDelaySec);
+    const worstLine = lineStats[0];
+    const delayedLines = lineStats.filter((l) => l.avgDelaySec > 30 || l.onTimePct < 95);
+
+    return {
+      intent: 'delayed_routes',
+      headline:
+        worstLine && worstLine.avgDelaySec > 30
+          ? `Highest Route Delay: ${worstLine.lineCode} ${worstLine.lineName} (+${worstLine.avgDelaySec}s avg)`
+          : 'All Routes Operating Near Schedule',
+      facts: lineStats.slice(0, 4).map((l) => ({
+        label: `${l.lineCode} · ${l.lineName}`,
+        value: `+${l.avgDelaySec}s · ${l.onTimePct}% OTP`,
+        detail: `Train load ${l.avgTrainLoadPct}% · Headway ${l.headwayMin}m · ${l.waitingPax.toLocaleString()} waiting`,
+      })),
+      evidenceSummary:
+        delayedLines.length > 0
+          ? `${delayedLines.length} line(s) show measurable delay or sub-95% OTP, led by ${worstLine.lineCode} (${worstLine.lineName}) at +${worstLine.avgDelaySec}s average delay and ${worstLine.onTimePct}% on-time performance.`
+          : `All ${lineStats.length} active metro lines are maintaining >=95% on-time performance (highest avg drift is +${worstLine?.avgDelaySec ?? 0}s on ${worstLine?.lineCode ?? 'network'}).`,
+    };
+  }
+
+  // 0c. Predicted peak hours
+  if (q.includes('peak') || q.includes('rush hour') || q.includes('busiest hour') || q.includes('predicted hour')) {
+    const estMultiplier = Math.max(0.8, Math.min(1.6, ctx.metrics.networkLoadPct / 58));
+    const profile = buildHourlyDemandProfile(ctx.stations, ctx.lines, estMultiplier);
+    const rankedHours = [...profile].sort((a, b) => b.projectedDemandPax - a.projectedDemandPax);
+    const peak1 = rankedHours[0];
+    const peak2 = rankedHours[1];
+    const morningPeak = profile
+      .filter((p) => p.hour >= 6 && p.hour <= 11)
+      .sort((a, b) => b.projectedDemandPax - a.projectedDemandPax)[0];
+    const eveningPeak = profile
+      .filter((p) => p.hour >= 16 && p.hour <= 21)
+      .sort((a, b) => b.projectedDemandPax - a.projectedDemandPax)[0];
+
+    return {
+      intent: 'predicted_peak_hours',
+      headline: `Predicted Peak Window: ${peak1.hourLabel} (${peak1.utilizationPct}% est. utilization)`,
+      facts: [
+        {
+          label: 'Highest Hourly Demand',
+          value: `${peak1.hourLabel} · ${peak1.projectedDemandPax.toLocaleString()} pax/h`,
+          detail: `Capacity ${peak1.scheduledCapacityPax.toLocaleString()} pax/h (${peak1.utilizationPct}% utilized)`,
+        },
+        {
+          label: 'Morning Peak',
+          value: `${morningPeak.hourLabel} · ${morningPeak.projectedDemandPax.toLocaleString()} pax/h`,
+          detail: `${morningPeak.utilizationPct}% scheduled capacity`,
+        },
+        {
+          label: 'Evening Peak',
+          value: `${eveningPeak.hourLabel} · ${eveningPeak.projectedDemandPax.toLocaleString()} pax/h`,
+          detail: `${eveningPeak.utilizationPct}% scheduled capacity`,
+        },
+        {
+          label: 'Runner-Up Hour',
+          value: `${peak2.hourLabel} · ${peak2.projectedDemandPax.toLocaleString()} pax/h`,
+          detail: `Based on current demand scaling factor (${estMultiplier.toFixed(2)}x)`,
+        },
+      ],
+      evidenceSummary: `Hourly demand modeling predicts peak network load at ${peak1.hourLabel} (${peak1.projectedDemandPax.toLocaleString()} pax/hr, ${peak1.utilizationPct}% capacity), with distinct morning (${morningPeak.hourLabel}) and evening (${eveningPeak.hourLabel}) rush surges.`,
+    };
+  }
+
+  // 0d. Adaptive metering priority
+  if (q.includes('meter') || q.includes('adaptive metering') || q.includes('entry control') || q.includes('gate hold')) {
+    const top1 = rankedCongestion[0];
+    const top2 = rankedCongestion[1];
+    const top3 = rankedCongestion[2];
+    const meteringStrat = ctx.strategies.find((s) => s.category === 'shuttle_metering' && s.feasible);
+
+    return {
+      intent: 'adaptive_metering_priority',
+      headline: `Metering Priority #1: ${top1.station.name} (${top1.loadPct}% load)`,
+      facts: [
+        {
+          label: 'Priority 1 (Immediate)',
+          value: `${top1.station.name} (${top1.station.code})`,
+          detail: `${top1.loadPct}% load · ${top1.station.currentWaitingPassengers.toLocaleString()} / ${top1.station.platformCapacity} pax`,
+        },
+        {
+          label: 'Priority 2',
+          value: `${top2.station.name} (${top2.station.code})`,
+          detail: `${top2.loadPct}% load · ${top2.station.currentWaitingPassengers.toLocaleString()} pax waiting`,
+        },
+        {
+          label: 'Priority 3',
+          value: `${top3.station.name} (${top3.station.code})`,
+          detail: `${top3.loadPct}% load · ${top3.station.currentWaitingPassengers.toLocaleString()} pax waiting`,
+        },
+        {
+          label: 'Recommended Metering Action',
+          value: meteringStrat ? meteringStrat.title : 'Concourse entry throttling (15–20%)',
+          detail: meteringStrat
+            ? `Wait -${meteringStrat.estimatedWaitReductionPct}% · Crowding -${meteringStrat.estimatedCrowdingReductionPct}%`
+            : 'Apply temporary fare-gate pulsing at top interchange hubs',
+        },
+      ],
+      evidenceSummary: `${top1.station.name} (${top1.station.code}) should receive adaptive metering first at ${top1.loadPct}% platform load, followed by ${top2.station.name} (${top2.loadPct}%) and ${top3.station.name} (${top3.loadPct}%).`,
+    };
+  }
 
   // 1. Corridor unavailability / closure impact
   if (

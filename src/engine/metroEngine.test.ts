@@ -16,7 +16,12 @@ import {
   trainAndEvaluateFailureClassifier,
 } from './predictiveEngine';
 import { answerCopilotQuestionDeterministically } from './copilotEngine';
-import { computeLinePerformanceBreakdown } from './analyticsEngine';
+import { planShortestMetroRoute } from './journeyPlannerEngine';
+import {
+  buildIncidentAnalyticsSummary,
+  buildTimeframeSeries,
+  computeLinePerformanceBreakdown,
+} from './analyticsEngine';
 import { simulateDisruptionCascade, simulateMultiDisruptionCascade } from './disruptionEngine';
 import {
   WHAT_IF_PRESETS,
@@ -755,6 +760,209 @@ test('invalid disruption target is handled safely and symmetric comparison yield
   assert.ok(Number.isFinite(zeroWhatIf.baseline.avgWaitTimeMin));
   assert.ok(Number.isFinite(zeroWhatIf.adaptive.avgWaitTimeMin));
 });
+
+test('timeframe series and incident analytics summaries produce deterministic finite outputs across filters', () => {
+  const trains = createInitialTrains(INITIAL_LINES);
+  const assets = buildInfrastructureAssetCatalog(
+    INITIAL_STATIONS,
+    INITIAL_CONNECTIONS,
+    trains,
+    [],
+    8 * 60 + 20
+  );
+  const liveHistory = [
+    {
+      timeLabel: '08:15',
+      tick: 1,
+      avgWaitTimeMin: 3.1,
+      baselineWaitTimeMin: 3.5,
+      networkLoadPct: 58,
+      onTimePerformancePct: 96.4,
+      throughputPerHour: 18400,
+      totalWaitingPax: 3100,
+      totalOnboardPax: 5200,
+    },
+    {
+      timeLabel: '08:16',
+      tick: 2,
+      avgWaitTimeMin: 3.2,
+      baselineWaitTimeMin: 3.6,
+      networkLoadPct: 60,
+      onTimePerformancePct: 95.8,
+      throughputPerHour: 18900,
+      totalWaitingPax: 3250,
+      totalOnboardPax: 5400,
+    },
+  ];
+
+  const expectedCounts = { live: 2, '1h': 12, '24h': 24, '7d': 7 } as const;
+  for (const tf of ['live', '1h', '24h', '7d'] as const) {
+    const series = buildTimeframeSeries(
+      liveHistory,
+      tf,
+      INITIAL_STATIONS,
+      INITIAL_LINES,
+      1.2,
+      [],
+      trains
+    );
+    assert.equal(series.length, expectedCounts[tf]);
+    for (const pt of series) {
+      assert.ok(Number.isFinite(pt.networkLoadPct) && pt.networkLoadPct >= 0);
+      assert.ok(Number.isFinite(pt.avgWaitTimeMin) && pt.avgWaitTimeMin >= 0);
+      assert.ok(Number.isFinite(pt.passengerVolume) && pt.passengerVolume >= 0);
+      assert.ok(Number.isFinite(pt.onTimePerformancePct) && pt.onTimePerformancePct <= 100);
+    }
+
+    const inc = buildIncidentAnalyticsSummary([], assets, trains, tf);
+    const severitySum = inc.bySeverity.reduce((sum, s) => sum + s.count, 0);
+    assert.equal(inc.totalIncidents, severitySum);
+    assert.ok(inc.avgResolutionMin > 0);
+    assert.equal(inc.activeTrainCount + inc.inactiveTrainCount, trains.length);
+  }
+});
+
+test('journey planner calculates direct routes, multi-line interchanges, closed-corridor detours, and invalid inputs', () => {
+  // Same station error
+  const same = planShortestMetroRoute('ST-W1', 'ST-W1', INITIAL_STATIONS, INITIAL_CONNECTIONS, INITIAL_LINES);
+  assert.equal(same.valid, false);
+  assert.ok(same.error?.includes('two different stations'));
+
+  // Direct single-line route (ST-W1 and ST-E1 are both on L2)
+  const direct = planShortestMetroRoute('ST-W1', 'ST-E1', INITIAL_STATIONS, INITIAL_CONNECTIONS, INITIAL_LINES);
+  assert.equal(direct.valid, true);
+  assert.ok(direct.stopCount >= 2);
+  assert.ok(direct.totalDistanceKm > 0);
+  assert.ok(direct.estimatedTravelMin > 0);
+  assert.equal(direct.interchanges.length, 0);
+
+  // Multi-line route requiring interchange
+  const crossLine = planShortestMetroRoute('ST-W1', 'ST-N1', INITIAL_STATIONS, INITIAL_CONNECTIONS, INITIAL_LINES);
+  assert.equal(crossLine.valid, true);
+  assert.ok(crossLine.interchanges.length >= 1);
+  assert.equal(crossLine.pathStationIds[0], 'ST-W1');
+  assert.equal(crossLine.pathStationIds[crossLine.pathStationIds.length - 1], 'ST-N1');
+
+  // Avoid closed corridor if an alternate exists
+  const closedC1 = INITIAL_CONNECTIONS.map((c) =>
+    c.id === 'C-L1-3' ? { ...c, operationalState: 'inactive' as const } : c
+  );
+  const detour = planShortestMetroRoute('ST-W1', 'ST-E1', INITIAL_STATIONS, closedC1, INITIAL_LINES);
+  if (detour.valid) {
+    assert.ok(!detour.pathConnectionIds.includes('C-L1-3'), 'Route must not traverse inactive corridor C-L1-3');
+    assert.equal(detour.avoidedClosedSegments, 1);
+  } else {
+    assert.ok(detour.error?.includes('No open rail route'));
+  }
+
+  // Isolate a terminal station by closing all touching connections
+  const isolated = INITIAL_CONNECTIONS.map((c) =>
+    c.fromStationId === 'ST-W1' || c.toStationId === 'ST-W1'
+      ? { ...c, operationalState: 'inactive' as const }
+      : c
+  );
+  const unreachable = planShortestMetroRoute('ST-W1', 'ST-E1', INITIAL_STATIONS, isolated, INITIAL_LINES);
+  assert.equal(unreachable.valid, false);
+  assert.ok(unreachable.error?.includes('No open rail route'));
+});
+
+test('copilot engine answers active disruptions, delayed routes, peak hours, and adaptive metering intents deterministically', () => {
+  const trains = createInitialTrains(INITIAL_LINES);
+  const state: SimulationState = {
+    simTimeMin: 8 * 60 + 20,
+    tickCount: 4,
+    demandMultiplier: 1.35,
+    demandPeriod: 'morning_peak',
+    transferIntensity: 1.15,
+    seed: 202604,
+    totalPassengersTransported: 1200,
+    lines: INITIAL_LINES,
+    stations: INITIAL_STATIONS,
+    connections: INITIAL_CONNECTIONS,
+    trains,
+    disruptions: [],
+    appliedStrategyIds: [],
+  };
+  const simRes = stepSimulation(state, 0.5);
+  const assets = buildInfrastructureAssetCatalog(
+    simRes.nextState.stations,
+    simRes.nextState.connections,
+    simRes.nextState.trains,
+    [],
+    simRes.nextState.simTimeMin
+  );
+  const anomalies = detectInfrastructureAnomalies(assets);
+  const forecasts = computeAssetDisruptionForecasts(
+    assets,
+    simRes.nextState.stations,
+    simRes.nextState.connections,
+    simRes.nextState.trains,
+    simRes.nextState.lines
+  );
+  const recommendations = generateMaintenanceRecommendations(assets, anomalies, forecasts, {});
+  const strategies = computeOptimizationStrategies(
+    simRes.nextState.lines,
+    simRes.nextState.stations,
+    simRes.nextState.trains,
+    [],
+    simRes.predictions,
+    []
+  );
+
+  const ctx = {
+    metrics: simRes.metrics,
+    stations: simRes.nextState.stations,
+    connections: simRes.nextState.connections,
+    lines: simRes.nextState.lines,
+    trains: simRes.nextState.trains,
+    disruptions: [],
+    assets,
+    anomalies,
+    forecasts,
+    recommendations,
+    strategies,
+  };
+
+  const disruptionAns = answerCopilotQuestionDeterministically('Are there any active service disruptions?', ctx);
+  assert.equal(disruptionAns.intent, 'active_disruptions');
+  assert.ok(disruptionAns.headline.includes('No Active'));
+
+  const delayedRouteAns = answerCopilotQuestionDeterministically('Which routes are experiencing delays?', ctx);
+  assert.equal(delayedRouteAns.intent, 'delayed_routes');
+  assert.equal(delayedRouteAns.facts.length, 4);
+
+  const peakAns = answerCopilotQuestionDeterministically('What are the predicted peak hours?', ctx);
+  assert.equal(peakAns.intent, 'predicted_peak_hours');
+  assert.ok(peakAns.facts.some((f) => f.label.includes('Morning Peak')));
+
+  const meterAns = answerCopilotQuestionDeterministically('Which station should receive adaptive metering first?', ctx);
+  assert.equal(meterAns.intent, 'adaptive_metering_priority');
+  assert.ok(meterAns.headline.includes('Metering Priority #1'));
+
+  const activeDisruptionAns = answerCopilotQuestionDeterministically('Are there any active service disruptions?', {
+    ...ctx,
+    disruptions: [
+      {
+        id: 'D-TEST',
+        title: 'Signal fault on M1-03',
+        targetType: 'connection',
+        targetId: 'C-L1-3',
+        targetName: 'M1-03',
+        failureMode: 'signal_fault',
+        severity: 2,
+        startTick: 1,
+        durationMin: 30,
+        remainingMin: 30,
+        speedPenaltyPct: 45,
+        capacityPenaltyPct: 35,
+        active: true,
+      },
+    ],
+  });
+  assert.equal(activeDisruptionAns.intent, 'active_disruptions');
+  assert.ok(activeDisruptionAns.headline.includes('1 Active Disruption'));
+});
+
 
 
 

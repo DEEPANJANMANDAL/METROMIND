@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 export type ToastTone = 'success' | 'info' | 'warning' | 'error';
 
@@ -32,6 +32,15 @@ const UiFeedbackContext = createContext<UiFeedbackContextValue | null>(null);
 export const UiFeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [confirmState, setConfirmState] = useState<ConfirmOptions | null>(null);
+  const timersRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    const activeTimers = timersRef.current;
+    return () => {
+      activeTimers.forEach((id) => window.clearTimeout(id));
+      activeTimers.clear();
+    };
+  }, []);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -41,9 +50,11 @@ export const UiFeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     (tone: ToastTone, title: string, detail?: string) => {
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       setToasts((prev) => [{ id, tone, title, detail }, ...prev].slice(0, 4));
-      window.setTimeout(() => {
+      const timerId = window.setTimeout(() => {
+        timersRef.current.delete(timerId);
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, 4500);
+      timersRef.current.add(timerId);
     },
     []
   );

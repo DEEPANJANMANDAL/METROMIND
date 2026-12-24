@@ -5,9 +5,12 @@ export type NavigationModule =
   | 'passengers'
   | 'disruptions'
   | 'optimization'
+  | 'assistant'
   | 'analytics'
   | 'reports'
   | 'demo';
+
+export type TimeframeFilter = 'live' | '1h' | '24h' | '7d';
 
 export type AssetStatus = 'nominal' | 'elevated' | 'high' | 'critical' | 'unavailable';
 
@@ -634,6 +637,10 @@ export interface ModelValidationMetrics {
 
 export interface CopilotCalculatedFacts {
   intent:
+    | 'active_disruptions'
+    | 'delayed_routes'
+    | 'predicted_peak_hours'
+    | 'adaptive_metering_priority'
     | 'highest_congestion'
     | 'highest_risk'
     | 'station_delay_diagnostics'

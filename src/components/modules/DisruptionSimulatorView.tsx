@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   CheckCircle2,
   GitBranch,
+  History,
   Layers,
   Play,
   Plus,
+  RotateCcw,
   SlidersHorizontal,
   Trash2,
   Zap,
@@ -55,6 +58,8 @@ export const DisruptionSimulatorView: React.FC = () => {
   const [severity, setSeverity] = useState<1 | 2 | 3>(2);
   const [durationMin, setDurationMin] = useState<number>(45);
   const [queuedIncidents, setQueuedIncidents] = useState<DisruptionInput[]>([]);
+  const [replayVisibleCount, setReplayVisibleCount] = useState<number>(0);
+  const [replayPlaying, setReplayPlaying] = useState<boolean>(false);
 
   useEffect(() => {
     if (!disruptionDraft) return;
@@ -65,6 +70,20 @@ export const DisruptionSimulatorView: React.FC = () => {
     setDurationMin(disruptionDraft.durationMin);
     clearDisruptionDraft();
   }, [disruptionDraft, clearDisruptionDraft]);
+
+  useEffect(() => {
+    if (!replayPlaying) return;
+    const timer = window.setInterval(() => {
+      setReplayVisibleCount((prev) => {
+        if (prev >= 5) {
+          setReplayPlaying(false);
+          return 5;
+        }
+        return prev + 1;
+      });
+    }, 650);
+    return () => window.clearInterval(timer);
+  }, [replayPlaying]);
 
   const stationMap = useMemo(() => new Map(stations.map((s) => [s.id, s])), [stations]);
   const connectionMap = useMemo(
@@ -182,6 +201,70 @@ export const DisruptionSimulatorView: React.FC = () => {
     }
     return map;
   }, [cascadeResult]);
+
+  const replayStages = useMemo(() => {
+    if (!cascadeResult) return [];
+    const primary = cascadeResult.stationImpacts[0];
+    const secondary = cascadeResult.stationImpacts[1];
+    const modeLabel = FAILURE_MODES.find((m) => m.value === failureMode)?.label ?? 'Corridor Fault';
+    return [
+      {
+        id: 'detect',
+        offset: 'T+00m',
+        phase: 'Anomaly Detection',
+        tone: 'text-amber-300 border-amber-500/35 bg-amber-950/20',
+        title: `Automated telemetry alert on ${cascadeResult.targetName}`,
+        detail: `${modeLabel} triggered threshold breach (severity ${severity}).`,
+        link: `Root Cause -> Severity ${severity} Fault`,
+      },
+      {
+        id: 'hold',
+        offset: 'T+03m',
+        phase: 'Speed Limit / Consist Hold',
+        tone: 'text-rose-300 border-rose-500/35 bg-rose-950/20',
+        title: `Control applied protective headway hold (-${cascadeResult.trainAvailabilityPenaltyPct ?? 18}% fleet avail.)`,
+        detail: primary
+          ? `Hop-0 station ${primary.stationName} absorbed +${primary.addedDelayMin.toFixed(1)} min immediate delay.`
+          : 'Adjacent consists throttled to safe spacing.',
+        link: `Affected Service -> Hop-0 Locus`,
+      },
+      {
+        id: 'spillover',
+        offset: 'T+11m',
+        phase: 'Transfer Spillover Wave',
+        tone: 'text-orange-300 border-orange-500/35 bg-orange-950/20',
+        title: `Queue spillover (+${cascadeResult.transferSpilloverPct ?? 24}%) propagates to ${cascadeResult.affectedStationsCount} stations`,
+        detail: secondary
+          ? `${secondary.stationName} reached ${secondary.projectedLoadPct}% projected load via ${secondary.cascadeMechanism}.`
+          : 'Interchange platforms absorb rerouted rider demand.',
+        link: `Network Impact -> Peak Load ${cascadeResult.peakNetworkLoadPct.toFixed(0)}%`,
+      },
+      {
+        id: 'rca',
+        offset: 'T+16m',
+        phase: 'Root-Cause Diagnosis',
+        tone: 'text-cyan-300 border-cyan-500/35 bg-cyan-950/20',
+        title: `Causal chain linked ${cascadeResult.incidentCount ?? 1} fault locus to ${cascadeResult.throughputDropPct ?? 22}% throughput loss`,
+        detail: `Projected recovery under fixed plan is ~${cascadeResult.estimatedRecoveryMin ?? cascadeResult.durationMin + 20} min (${cascadeResult.totalPassengerHoursLost.toLocaleString()} pax-hrs lost).`,
+        link: `Diagnosis -> Verified Simulation Trace`,
+      },
+      {
+        id: 'mitigate',
+        offset: 'T+18m',
+        phase: 'Adaptive Recommendation',
+        tone: 'text-emerald-300 border-emerald-500/35 bg-emerald-950/20',
+        title: 'Deploy spare consist headway compression & interchange crowd metering',
+        detail: 'Recommended plan reduces peak wait build-up and speeds post-fault stabilization.',
+        link: 'Next Action -> Open What-If Comparison',
+      },
+    ];
+  }, [cascadeResult, failureMode, severity]);
+
+  const handleStartReplay = () => {
+    setReplayVisibleCount(1);
+    setReplayPlaying(true);
+    notify('info', 'Incident replay started', 'Stepping through recorded 5-stage operational sequence.');
+  };
 
   return (
     <div className="space-y-6">
@@ -696,6 +779,102 @@ export const DisruptionSimulatorView: React.FC = () => {
                 </ResponsiveContainer>
               </div>
             </div>
+          </div>
+
+          {/* Recorded Incident Replay & Root-Cause Event Stream */}
+          <div className="bg-[#0F1729] border border-slate-800/90 rounded-xl p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h3 className="font-display text-sm font-semibold text-slate-100 flex items-center gap-2">
+                  <History className="w-4 h-4 text-cyan-400" />
+                  <span>Recorded Incident Replay & Root-Cause Stream</span>
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Trace how the simulated root cause propagates to service holds, transfer spillover, and recommended actions.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleStartReplay}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-xs font-medium text-white transition-colors whitespace-nowrap"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>{replayPlaying ? 'Replaying...' : 'Replay Incident Sequence'}</span>
+                </button>
+                {replayVisibleCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReplayPlaying(false);
+                      setReplayVisibleCount(0);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs text-slate-300 transition-colors"
+                    aria-label="Reset incident replay"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {replayVisibleCount === 0 ? (
+              <div className="rounded-lg bg-[#080E1C] border border-slate-800/80 px-4 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="text-xs text-slate-400">
+                  Press <strong className="text-slate-200">Replay Incident Sequence</strong> to animate the 5-stage root-cause-to-mitigation timeline for <span className="text-cyan-300">{cascadeResult.targetName}</span>.
+                </div>
+                <span className="font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                  Simulated Replay · 5 Stages
+                </span>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <AnimatePresence initial={false}>
+                  {replayStages.slice(0, replayVisibleCount).map((stage) => (
+                    <motion.div
+                      key={stage.id}
+                      initial={{ opacity: 0, x: -10 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                      className={`rounded-lg border p-3.5 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 ${stage.tone}`}
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                          <span className="font-semibold">{stage.offset}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="uppercase tracking-wider">{stage.phase}</span>
+                        </div>
+                        <div className="text-xs font-semibold text-slate-100">{stage.title}</div>
+                        <p className="text-xs text-slate-300/90 leading-relaxed">{stage.detail}</p>
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-300 whitespace-nowrap shrink-0 self-start">
+                        {stage.link}
+                      </div>
+                    </motion.div>
+                  ))}
+                </AnimatePresence>
+
+                {replayVisibleCount >= 5 && (
+                  <div className="pt-1 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        launchWhatIfFromDisruption(
+                          queuedIncidents.length > 0
+                            ? queuedIncidents
+                            : [{ targetType, targetId, failureMode, severity, durationMin }]
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-medium text-emerald-300 transition-colors"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span>Compare Fixed vs. Adaptive Plan</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Cascading Station Spillover Matrix */}

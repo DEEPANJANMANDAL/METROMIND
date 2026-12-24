@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   ArrowRight,
   Ban,
   CheckCircle2,
@@ -7,14 +8,17 @@ import {
   Maximize2,
   Minus,
   Plus,
+  Route,
   Search,
   ShieldAlert,
   TrainFront,
   Wrench,
+  X,
   Zap,
 } from 'lucide-react';
 import { useMetro } from '../../context/MetroContext';
 import { useUiFeedback } from '../../context/UiFeedbackContext';
+import { planShortestMetroRoute } from '../../engine/journeyPlannerEngine';
 import { AssetStatus } from '../../types/metro';
 import { StatusLabel, formatSpeed } from '../StatusText';
 
@@ -61,6 +65,8 @@ export const NetworkDigitalTwin: React.FC = () => {
   const [lineFilter, setLineFilter] = useState<string>('ALL');
   const [stationSearch, setStationSearch] = useState<string>('');
   const [showDensityOverlay, setShowDensityOverlay] = useState<boolean>(true);
+  const [originStationId, setOriginStationId] = useState<string>('');
+  const [destinationStationId, setDestinationStationId] = useState<string>('');
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: -12 });
   const dragRef = useRef<{
@@ -121,6 +127,26 @@ export const NetworkDigitalTwin: React.FC = () => {
   const stationMap = useMemo(() => new Map(stations.map((s) => [s.id, s])), [stations]);
   const lineMap = useMemo(() => new Map(lines.map((l) => [l.id, l])), [lines]);
   const predMap = useMemo(() => new Map(predictions.map((p) => [p.assetId, p])), [predictions]);
+
+  const journeyPlan = useMemo(() => {
+    if (!originStationId && !destinationStationId) return null;
+    return planShortestMetroRoute(
+      originStationId,
+      destinationStationId,
+      stations,
+      connections,
+      lines
+    );
+  }, [originStationId, destinationStationId, stations, connections, lines]);
+
+  const activeRouteConnIds = useMemo(
+    () => new Set(journeyPlan?.valid ? journeyPlan.pathConnectionIds : []),
+    [journeyPlan]
+  );
+  const activeRouteStationIds = useMemo(
+    () => new Set(journeyPlan?.valid ? journeyPlan.pathStationIds : []),
+    [journeyPlan]
+  );
 
   const visibleConnections = useMemo(
     () =>
@@ -365,6 +391,119 @@ export const NetworkDigitalTwin: React.FC = () => {
         </div>
       </div>
 
+      {/* Shortest-Path Journey Planner Strip */}
+      <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-3.5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5">
+          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-cyan-300 shrink-0 mr-1">
+            <Route className="w-3.5 h-3.5" />
+            <span>Journey Planner</span>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-1 min-w-0 sm:min-w-[240px]">
+            <label htmlFor="journey-origin" className="sr-only">
+              Origin station
+            </label>
+            <select
+              id="journey-origin"
+              value={originStationId}
+              onChange={(e) => setOriginStationId(e.target.value)}
+              className="h-8 px-2.5 rounded-lg bg-[#080E1C] border border-slate-700/90 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500 w-full sm:flex-1 sm:min-w-[140px] sm:max-w-[240px]"
+            >
+              <option value="">Origin station...</option>
+              {stations.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.name} ({st.code})
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => {
+                setOriginStationId(destinationStationId);
+                setDestinationStationId(originStationId);
+              }}
+              aria-label="Swap origin and destination stations"
+              title="Swap stations"
+              className="h-8 w-8 self-center rounded-lg bg-[#080E1C] border border-slate-700/90 hover:border-cyan-500/60 flex items-center justify-center text-slate-300 hover:text-cyan-300 transition-colors shrink-0"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+            </button>
+
+            <label htmlFor="journey-destination" className="sr-only">
+              Destination station
+            </label>
+            <select
+              id="journey-destination"
+              value={destinationStationId}
+              onChange={(e) => setDestinationStationId(e.target.value)}
+              className="h-8 px-2.5 rounded-lg bg-[#080E1C] border border-slate-700/90 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500 w-full sm:flex-1 sm:min-w-[140px] sm:max-w-[240px]"
+            >
+              <option value="">Destination station...</option>
+              {stations.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.name} ({st.code})
+                </option>
+              ))}
+            </select>
+
+            {(originStationId || destinationStationId) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOriginStationId('');
+                  setDestinationStationId('');
+                }}
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-slate-700/80 hover:border-slate-500 text-xs text-slate-300 hover:text-white transition-colors shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Clear</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {journeyPlan && !journeyPlan.valid && originStationId && destinationStationId && (
+          <div
+            role="alert"
+            className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2"
+          >
+            {journeyPlan.error}
+          </div>
+        )}
+
+        {journeyPlan && journeyPlan.valid && (
+          <div
+            data-testid="journey-plan-summary"
+            className="flex flex-wrap items-center justify-between gap-3 bg-[#080E1C] border border-cyan-500/35 rounded-lg px-3.5 py-2.5 text-xs"
+          >
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="font-mono tabular-nums font-semibold text-cyan-300">
+                {journeyPlan.estimatedTravelMin} min est.
+              </span>
+              <span className="text-slate-300">
+                {journeyPlan.stopCount} stop{journeyPlan.stopCount === 1 ? '' : 's'}
+              </span>
+              <span className="font-mono tabular-nums text-slate-400">
+                {journeyPlan.totalDistanceKm} km
+              </span>
+              <span className="text-slate-300">
+                {journeyPlan.interchanges.length === 0
+                  ? 'Direct (no transfer)'
+                  : `${journeyPlan.interchanges.length} interchange${journeyPlan.interchanges.length === 1 ? '' : 's'}: ${journeyPlan.interchanges
+                      .map((ic) => `${ic.stationName} (${ic.fromLineCode}→${ic.toLineCode})`)
+                      .join(', ')}`}
+              </span>
+            </div>
+            {journeyPlan.avoidedClosedSegments > 0 && (
+              <span className="text-[11px] text-amber-300">
+                Avoids {journeyPlan.avoidedClosedSegments} closed segment(s)
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Schematic Viewport + Inspector */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         {/* Interactive SVG Digital Twin */}
@@ -505,6 +644,7 @@ export const NetworkDigitalTwin: React.FC = () => {
                 const midX = (s1.x + s2.x) / 2 + offset;
                 const midY = (s1.y + s2.y) / 2 + offset;
 
+                const isOnJourney = activeRouteConnIds.has(conn.id);
                 return (
                   <g
                     key={conn.id}
@@ -534,6 +674,18 @@ export const NetworkDigitalTwin: React.FC = () => {
                       stroke="transparent"
                       strokeWidth={18}
                     />
+                    {isOnJourney && (
+                      <line
+                        x1={s1.x + offset}
+                        y1={s1.y + offset}
+                        x2={s2.x + offset}
+                        y2={s2.y + offset}
+                        stroke="#22D3EE"
+                        strokeWidth={11}
+                        strokeOpacity={0.42}
+                        strokeLinecap="round"
+                      />
+                    )}
                     {hasDisruption && !isUnavailable && (
                       <line
                         x1={s1.x + offset}
@@ -551,9 +703,17 @@ export const NetworkDigitalTwin: React.FC = () => {
                       y1={s1.y + offset}
                       x2={s2.x + offset}
                       y2={s2.y + offset}
-                      stroke={strokeColor}
-                      strokeWidth={isSelected ? 6 : 4}
-                      strokeOpacity={isUnavailable ? 0.65 : isSelected ? 1 : 0.85}
+                      stroke={isOnJourney ? '#22D3EE' : strokeColor}
+                      strokeWidth={isOnJourney ? 6.5 : isSelected ? 6 : 4}
+                      strokeOpacity={
+                        activeRouteConnIds.size > 0 && !isOnJourney
+                          ? 0.25
+                          : isUnavailable
+                            ? 0.65
+                            : isSelected || isOnJourney
+                              ? 1
+                              : 0.85
+                      }
                       strokeDasharray={isUnavailable ? '6 6' : hasDisruption ? '8 5' : undefined}
                       strokeLinecap="round"
                     />
@@ -658,9 +818,28 @@ export const NetworkDigitalTwin: React.FC = () => {
                       cy={st.y}
                       r={st.isInterchange ? 11 : 8}
                       fill="#080D1A"
-                      stroke={isSelected ? '#FFFFFF' : ringColor}
-                      strokeWidth={isSelected ? 3.5 : 2.5}
+                      stroke={
+                        isSelected
+                          ? '#FFFFFF'
+                          : activeRouteStationIds.has(st.id)
+                            ? '#22D3EE'
+                            : ringColor
+                      }
+                      strokeWidth={isSelected || activeRouteStationIds.has(st.id) ? 3.5 : 2.5}
                     />
+                    {(st.id === journeyPlan?.originStationId ||
+                      st.id === journeyPlan?.destinationStationId) &&
+                      journeyPlan?.valid && (
+                        <circle
+                          cx={st.x}
+                          cy={st.y}
+                          r={st.isInterchange ? 17 : 14}
+                          fill="none"
+                          stroke="#22D3EE"
+                          strokeWidth={2}
+                          strokeDasharray="4 3"
+                        />
+                      )}
                     {st.isInterchange && (
                       <circle cx={st.x} cy={st.y} r={3.5} fill={ringColor} />
                     )}

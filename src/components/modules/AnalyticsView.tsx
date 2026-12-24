@@ -22,10 +22,20 @@ import {
 import { useMetro } from '../../context/MetroContext';
 import { useUiFeedback } from '../../context/UiFeedbackContext';
 import {
+  buildIncidentAnalyticsSummary,
+  buildTimeframeSeries,
   computeLinePerformanceBreakdown,
   formatMetricsCsv,
 } from '../../engine/analyticsEngine';
-import { AssetStatus } from '../../types/metro';
+import { AssetStatus, TimeframeFilter } from '../../types/metro';
+import { AnimatedCounter } from '../AnimatedCounter';
+
+const TIMEFRAME_OPTIONS: { id: TimeframeFilter; label: string }[] = [
+  { id: 'live', label: 'Live' },
+  { id: '1h', label: 'Last 1 Hour' },
+  { id: '24h', label: 'Last 24 Hours' },
+  { id: '7d', label: 'Last 7 Days' },
+];
 
 const TOOLTIP_STYLE = {
   backgroundColor: '#080E1C',
@@ -44,6 +54,8 @@ export const AnalyticsView: React.FC = () => {
     history,
     stationFlowMetrics,
     infrastructureAssets,
+    disruptions,
+    demandMultiplier,
     whatIfResult,
     cascadeResult,
     metrics,
@@ -52,10 +64,35 @@ export const AnalyticsView: React.FC = () => {
   } = useMetro();
   const { notify } = useUiFeedback();
   const [lineFilter, setLineFilter] = useState<string>('ALL');
+  const [timeframe, setTimeframe] = useState<TimeframeFilter>('live');
 
   const lineData = useMemo(
     () => computeLinePerformanceBreakdown(lines, stations, trains),
     [lines, stations, trains]
+  );
+
+  const timeframeSeries = useMemo(
+    () =>
+      buildTimeframeSeries(
+        history,
+        timeframe,
+        stations,
+        lines,
+        demandMultiplier,
+        disruptions,
+        trains
+      ),
+    [history, timeframe, stations, lines, demandMultiplier, disruptions, trains]
+  );
+
+  const incidentSummary = useMemo(
+    () => buildIncidentAnalyticsSummary(disruptions, infrastructureAssets, trains, timeframe),
+    [disruptions, infrastructureAssets, trains, timeframe]
+  );
+
+  const totalSeriesPax = useMemo(
+    () => timeframeSeries.reduce((s, p) => s + p.passengerVolume, 0),
+    [timeframeSeries]
   );
 
   const hasNonZeroDelay = useMemo(
@@ -157,15 +194,15 @@ export const AnalyticsView: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Analytics Filter & Export Toolbar */}
-      <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs font-medium text-slate-400 mr-1.5">Corridor Scope:</span>
+          <span className="text-xs font-medium text-slate-400 mr-1.5">Corridor:</span>
           <button
             type="button"
             onClick={() => setLineFilter('ALL')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
               lineFilter === 'ALL'
-                ? 'bg-indigo-600 text-white'
+                ? 'bg-cyan-600 text-white'
                 : 'bg-[#080E1C] border border-slate-800 text-slate-300 hover:text-white'
             }`}
           >
@@ -176,7 +213,7 @@ export const AnalyticsView: React.FC = () => {
               key={l.id}
               type="button"
               onClick={() => setLineFilter(l.id)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors border ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors border whitespace-nowrap shrink-0 ${
                 lineFilter === l.id
                   ? 'bg-slate-800 border-slate-600 text-white'
                   : 'bg-[#080E1C] border-slate-800 text-slate-400 hover:text-slate-200'
@@ -188,14 +225,38 @@ export const AnalyticsView: React.FC = () => {
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={handleExportCsv}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>Export Analytics CSV</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Timeframe segmented filter */}
+          <div
+            role="group"
+            aria-label="Analytics timeframe filter"
+            className="flex items-center bg-[#080E1C] border border-slate-800 rounded-lg p-1 gap-0.5"
+          >
+            {TIMEFRAME_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setTimeframe(opt.id)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  timeframe === opt.id
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export CSV</span>
+          </button>
+        </div>
       </div>
 
       {/* Top KPI Summary Strip */}
@@ -203,7 +264,11 @@ export const AnalyticsView: React.FC = () => {
         <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1">
           <div className="text-xs text-slate-400">Wait Time Reduction</div>
           <div className="font-mono tabular-nums text-2xl font-semibold text-emerald-400">
-            {waitDeltaPct > 0 ? `-${waitDeltaPct}%` : '0.0%'}
+            {waitDeltaPct > 0 ? (
+              <AnimatedCounter value={waitDeltaPct} decimals={1} prefix="-" suffix="%" duration={600} />
+            ) : (
+              '0.0%'
+            )}
           </div>
           <div className="text-xs text-slate-400 font-mono tabular-nums">
             {metrics.avgWaitTimeMin.toFixed(2)}m vs {metrics.baselineWaitTimeMin.toFixed(2)}m base
@@ -211,46 +276,61 @@ export const AnalyticsView: React.FC = () => {
         </div>
 
         <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1">
-          <div className="text-xs text-slate-400">Active Strategies</div>
-          <div className="font-mono tabular-nums text-2xl font-semibold text-blue-300">
-            {appliedStrategyIds.length}
+          <div className="text-xs text-slate-400">Active / Out-of-Service</div>
+          <div className="font-mono tabular-nums text-2xl font-semibold text-cyan-300">
+            <AnimatedCounter value={incidentSummary.activeTrainCount} duration={600} />
+            <span className="text-sm font-normal text-slate-400"> / {incidentSummary.inactiveTrainCount}</span>
           </div>
-          <div className="text-xs text-slate-400">Applied adaptive levers</div>
+          <div className="text-xs text-slate-400">
+            {appliedStrategyIds.length} adaptive levers active
+          </div>
         </div>
 
         <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1">
           <div className="text-xs text-slate-400">Network On-Time Rate</div>
           <div className="font-mono tabular-nums text-2xl font-semibold text-slate-100">
-            {metrics.onTimePerformancePct.toFixed(1)}%
+            <AnimatedCounter value={metrics.onTimePerformancePct} decimals={1} suffix="%" duration={650} />
           </div>
           <div className="text-xs text-slate-400">≤ 90s headway tolerance</div>
         </div>
 
         <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-4 space-y-1">
-          <div className="text-xs text-slate-400">System Throughput</div>
-          <div className="font-mono tabular-nums text-2xl font-semibold text-purple-300">
-            {metrics.throughputPerHour.toLocaleString()}
+          <div className="text-xs text-slate-400">
+            {timeframe === 'live' ? 'System Throughput' : `Window Volume (${timeframe.toUpperCase()})`}
           </div>
-          <div className="text-xs text-slate-400">passengers / hour</div>
+          <div className="font-mono tabular-nums text-2xl font-semibold text-purple-300">
+            <AnimatedCounter
+              value={timeframe === 'live' ? metrics.throughputPerHour : totalSeriesPax}
+              duration={750}
+            />
+          </div>
+          <div className="text-xs text-slate-400">
+            {timeframe === 'live' ? 'passengers / hour · Simulated' : 'estimated riders · Simulated Data'}
+          </div>
         </div>
       </div>
 
       {/* Row 1: Time-Series Line Chart + Passenger Flow Bar Chart */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 space-y-4">
-          <div>
-            <h2 className="font-display text-sm font-semibold text-slate-100">
-              Network Time-Series: Load, Wait & On-Time Performance
-            </h2>
-            <p className="text-xs text-slate-400">
-              Recorded across {history.length} deterministic simulation steps
-            </p>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-slate-100">
+                Network Time-Series: Load, Wait & On-Time Performance
+              </h2>
+              <p className="text-xs text-slate-400">
+                {timeframe === 'live'
+                  ? `Recorded across ${timeframeSeries.length} live simulation steps`
+                  : `Deterministic simulated ${timeframe === '1h' ? 'last 1 hour' : timeframe === '24h' ? '24-hour cycle' : '7-day profile'} reconstruction`}
+              </p>
+            </div>
+            <span className="text-[11px] font-mono text-cyan-400 shrink-0">Simulated Data</span>
           </div>
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={history} margin={{ top: 8, right: 12, left: -4, bottom: 0 }}>
+              <LineChart data={timeframeSeries} margin={{ top: 8, right: 12, left: -4, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
-                <XAxis dataKey="timeLabel" stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                <XAxis dataKey="label" stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
                 <YAxis
                   yAxisId="left"
                   stroke="#64748B"
@@ -276,7 +356,8 @@ export const AnalyticsView: React.FC = () => {
                   stroke="#818CF8"
                   strokeWidth={2}
                   dot={false}
-                  isAnimationActive={false}
+                  isAnimationActive={true}
+                  animationDuration={450}
                 />
                 <Line
                   yAxisId="left"
@@ -286,7 +367,8 @@ export const AnalyticsView: React.FC = () => {
                   stroke="#10B981"
                   strokeWidth={2}
                   dot={false}
-                  isAnimationActive={false}
+                  isAnimationActive={true}
+                  animationDuration={450}
                 />
                 <Line
                   yAxisId="right"
@@ -296,7 +378,8 @@ export const AnalyticsView: React.FC = () => {
                   stroke="#38BDF8"
                   strokeWidth={2}
                   dot={false}
-                  isAnimationActive={false}
+                  isAnimationActive={true}
+                  animationDuration={450}
                 />
               </LineChart>
             </ResponsiveContainer>
@@ -320,9 +403,78 @@ export const AnalyticsView: React.FC = () => {
                 <YAxis stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
                 <Tooltip contentStyle={TOOLTIP_STYLE} />
                 <Legend wrapperStyle={{ fontSize: '11px' }} />
-                <Bar dataKey="arrivals" name="Arrivals (pax/m)" fill="#F59E0B" radius={[3, 3, 0, 0]} isAnimationActive={false} />
-                <Bar dataKey="boarding" name="Boarding (pax/m)" fill="#10B981" radius={[3, 3, 0, 0]} isAnimationActive={false} />
-                <Bar dataKey="transfers" name="Transfers (pax/m)" fill="#818CF8" radius={[3, 3, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="arrivals" name="Arrivals (pax/m)" fill="#F59E0B" radius={[3, 3, 0, 0]} isAnimationActive={true} animationDuration={450} />
+                <Bar dataKey="boarding" name="Boarding (pax/m)" fill="#10B981" radius={[3, 3, 0, 0]} isAnimationActive={true} animationDuration={450} />
+                <Bar dataKey="transfers" name="Transfers (pax/m)" fill="#818CF8" radius={[3, 3, 0, 0]} isAnimationActive={true} animationDuration={450} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      {/* Incident Analytics Row: Severity Distribution & Resolution Time by Category */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 space-y-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-slate-100">
+                Incident Analytics: Severity Distribution
+              </h2>
+              <p className="text-xs text-slate-400">
+                Simulated incident counts across severity levels ({TIMEFRAME_OPTIONS.find((o) => o.id === timeframe)?.label})
+              </p>
+            </div>
+            <div className="text-right font-mono tabular-nums text-xs">
+              <div className="text-slate-100 font-semibold">{incidentSummary.totalIncidents} events</div>
+              <div className="text-slate-400">~{incidentSummary.avgResolutionMin}m avg fix</div>
+            </div>
+          </div>
+          <div className="h-56 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={incidentSummary.bySeverity} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
+                <XAxis dataKey="label" stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                <YAxis allowDecimals={false} stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                <Tooltip contentStyle={TOOLTIP_STYLE} />
+                <Bar dataKey="count" name="Incidents" radius={[4, 4, 0, 0]} isAnimationActive={true} animationDuration={450}>
+                  {incidentSummary.bySeverity.map((item) => (
+                    <Cell key={item.label} fill={item.color} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="bg-[#0F1729] border border-slate-800/80 rounded-xl p-5 space-y-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-slate-100">
+                Incident Frequency & Avg Resolution Time (min)
+              </h2>
+              <p className="text-xs text-slate-400">
+                Mean time to clear disruptions by operational subsystem category
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveModule('disruptions')}
+              className="text-xs font-medium text-cyan-400 hover:text-cyan-300 whitespace-nowrap"
+            >
+              Open Replay
+            </button>
+          </div>
+          <div className="h-56 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={incidentSummary.byCategory} margin={{ top: 8, right: 12, left: -10, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
+                <XAxis dataKey="label" stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                <YAxis yAxisId="left" allowDecimals={false} stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} />
+                <YAxis yAxisId="right" orientation="right" stroke="#64748B" tick={{ fill: '#94A3B8', fontSize: 11 }} tickFormatter={(v) => `${v}m`} />
+                <Tooltip contentStyle={TOOLTIP_STYLE} />
+                <Legend wrapperStyle={{ fontSize: '11px' }} />
+                <Bar yAxisId="left" dataKey="count" name="Incident Count" fill="#F97316" radius={[3, 3, 0, 0]} isAnimationActive={true} animationDuration={450} />
+                <Bar yAxisId="right" dataKey="avgResolutionMin" name="Avg Resolution (min)" fill="#22D3EE" radius={[3, 3, 0, 0]} isAnimationActive={true} animationDuration={450} />
               </BarChart>
             </ResponsiveContainer>
           </div>
