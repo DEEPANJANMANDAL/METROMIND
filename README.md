@@ -187,48 +187,6 @@ Some possible future enhancements include:
 6. Multi-City Expansion: Adaptation for multiple metro networks and smart city transportation systems.
 7. Mobile Accessibility: Dedicated interfaces for operational teams and transportation administrators.
 
-💻 Getting Started
-
-Follow these steps to run the project locally.
-
-Prerequisites
-
-- Node.js
-- npm
-- Git
-
-Installation
-
-1. Clone the repository
-
-git clone https://github.com/YOUR-USERNAME/YOUR-REPOSITORY.git
-
-2. Navigate to the project directory
-
-cd YOUR-REPOSITORY
-
-3. Install dependencies
-
-npm install
-
-4. Configure environment variables
-
-Create a ".env" file if the application requires API keys or external service credentials.
-
-Add the required variables according to your project configuration.
-
-Never commit private API keys or credentials.
-
-5. Start the development server
-
-npm run dev
-
-6. Open the application
-
-Visit the local URL displayed in your terminal.
-
-Note: These commands assume a Node.js-based frontend with a compatible development script. Adjust them to match the repository configuration.
-
 🔒 Data & Reliability Considerations
 
 For real-world deployment, MetroMind should incorporate:
